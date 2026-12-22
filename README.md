@@ -7,9 +7,9 @@
 
 用中文交互菜单管理 Proxmox VE 9.x 节点。可以先用命令行排查 CPU、概要页和 LXC 模板下载问题，再按需配置软件源、硬件监控、核显直通或系统服务。
 
-[项目官网](https://pvesail.margrop.net/) · [安装统计](https://pvesail-telemetry.margrop.net/) · [使用手册](docs/wiki/Home.md) · [实机图解](docs/wiki/Guide.md) · [命令速查](docs/wiki/CLI.md) · [备份与恢复](docs/wiki/Recovery.md) · [参与贡献](CONTRIBUTING.md) · [安全报告](SECURITY.md)
+[项目官网](https://pvesail.margrop.net/) · [安装统计](https://pvesail-telemetry.margrop.net/) · [使用手册](docs/wiki/Home.md) · [实机图解](docs/wiki/Guide.md) · [命令速查](docs/wiki/CLI.md) · [架构与安全](docs/wiki/Architecture-and-Files.md) · [备份与恢复](docs/wiki/Recovery.md) · [常见问题](docs/wiki/FAQ.md) · [参与贡献](CONTRIBUTING.md) · [安全报告](SECURITY.md)
 
-**PVESail v0.2.0** 面向 PVE 9.x amd64 与 arm64 宿主机，使用 Rust 开发。arm64 需 PVE 9.2+，目前主要面向 NVIDIA Grace 等 UEFI ARMv9 平台；Intel 核显直通、SR-IOV 等流程仅支持 amd64。当前为早期版本，尚未完成全部硬件场景验证。
+**PVESail v0.2.0** 面向 PVE 9.x amd64 与 arm64 宿主机，使用 Rust 开发。arm64 需 PVE 9.2+，目前主要面向 NVIDIA Grace 等 UEFI ARMv9 平台；Intel 核显直通、SR-IOV 等流程仅支持 amd64（完整差异见[架构支持矩阵](docs/wiki/Architecture-and-Files.md#1-amd64-与-arm64pve-92功能支持矩阵)）。当前为早期版本，尚未完成全部硬件场景验证。
 
 > [!WARNING]
 > 从 PVE Assist 切换前，请先备份节点并核对原工具的界面补丁、直通配置及服务。PVESail 使用独立的命令和状态目录，不会自动接管旧配置。详见[安装与更新](docs/wiki/Installation.md)。
@@ -47,17 +47,17 @@ sha256sum ./pvesail
 
 ## 能做什么
 
-| 任务 | 菜单 | 操作前须知 |
-| --- | --- | --- |
-| 查看主机、服务与虚拟机状态 | 10 → 1 | 报告可能包含节点信息 |
-| 调整概要页、温度、风扇、功耗与磁盘展示 | 3 | 修改 PVE 文件，可能重启管理服务 |
-| 配置 P-State、governor、EPP | 5、6 | 可用模式取决于处理器与内核驱动 |
-| 诊断或切换 LXC 下载镜像 | 7 → 9、7 → 8 | 切换镜像会修改模板下载配置 |
-| 换源与升级、调整订阅提示 | 1、2 | 选项 1 包含系统升级，选项 2 修改前端 |
-| 配置 IOMMU、VFIO、SR-IOV 和 VM 设备 | 4 | 可能影响启动与本地显示 |
-| 管理内核、网络、存储与共享 | 7、9、12、8 | 选项 8 会删除 local-lvm 薄池 |
+| 任务 | 菜单 | 操作前须知 | 实机图解与详述 |
+| --- | --- | --- | --- |
+| 查看主机、服务与虚拟机状态 | 10 → 1 | 报告可能包含节点信息 | [工具维护](docs/wiki/Guide.md#工具维护) |
+| 调整概要页、温度、风扇、功耗与磁盘展示 | 3 | 修改 PVE 文件，可能重启管理服务 | [概要增强、UPS 与 CPU](docs/wiki/Monitoring.md) |
+| 配置 P-State、governor、EPP | 5、6 | 可用模式取决于处理器与架构（P-State 仅 x86 AMD） | [概要增强、UPS 与 CPU](docs/wiki/Monitoring.md) |
+| 诊断或切换 LXC 下载镜像 | 7 → 9、7 → 8 | 切换镜像会修改模板下载配置 | [软件源、系统维护与启动](docs/wiki/System.md#容器模板) |
+| 换源与升级、调整订阅提示 | 1、2 | 选项 1 包含系统升级（arm64 跳过 Ceph），选项 2 修改前端 | [软件源、系统维护与启动](docs/wiki/System.md) |
+| 配置 IOMMU、VFIO、SR-IOV 和 VM 设备 | 4 | 可能影响启动与本地显示（Intel 流程仅 amd64） | [IOMMU、核显与虚拟机设备](docs/wiki/Passthrough.md) |
+| 管理内核、网络、存储与共享 | 7、9、12、8 | 选项 8 会删除 local-lvm 薄池 | [存储、文件共享与 local-lvm](docs/wiki/Storage.md) |
 
-选项 **11** 会连续执行多项修改并自动确认部分操作。首次使用请逐项查看[菜单说明](docs/wiki/Operations.md)。变更前请准备独立备份与本地或带外控制台。卸载无法撤销系统升级或恢复已删除的卷。
+选项 **11** 会连续执行多项修改并自动确认部分操作。首次使用请逐项查看[菜单说明](docs/wiki/Operations.md)与[完整功能图解](docs/wiki/Guide.md)。变更前请准备独立备份与本地或带外控制台。卸载无法撤销系统升级或恢复已删除的卷。
 
 ## 来源与许可
 

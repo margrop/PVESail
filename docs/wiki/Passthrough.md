@@ -1,8 +1,8 @@
 # IOMMU、核显与虚拟机设备
 
-[实机图解目录](Guide.md) · [启动与内核](System.md) · [恢复指南](Recovery.md)
+[实机图解目录](Guide.md) · [启动与内核](System.md) · [架构与安全](Architecture-and-Files.md) · [恢复指南](Recovery.md)
 
-**先决定显卡由谁使用。** 整卡直通会让宿主机失去该卡的显示或转码能力。SR-IOV 则保留物理功能（PF），向来宾分配虚拟功能（VF）。下面的 Intel 流程适用于 amd64。变更前备好独立控制台、启动文件和 VM 配置，确认固件已启用 IOMMU，检查同组设备。
+**先决定显卡由谁使用。** 整卡直通会让宿主机失去该卡的显示或转码能力。SR-IOV 则保留物理功能（PF），向来宾分配虚拟功能（VF）。下面的 Intel 流程、Intel 核显固件更新及 VM GPU/SR-IOV 分配向导（`4 → 4 → 1..3`）仅适用于 `amd64`；`arm64` 宿主机请使用通用入口 **4 → 1 → 8**（写入 `iommu.passthrough=1`，SMMU 由固件/ACPI 启用）或手动配置。变更前备好独立控制台、启动文件和 VM 配置，确认固件已启用 IOMMU，检查同组设备。
 
 ![直通设置的八个入口](images/gpu.png)
 
@@ -10,7 +10,7 @@
 
 ![整卡、SR-IOV 和仅基础配置的八项分支](images/mode.png)
 
-建议先选 **4 → 1 → 2**。依次看当前与下次启动内核、headers、Secure Boot、驱动、PF 能力、VF 数量和最终验证结果。
+建议先选 **4 → 1 → 2**（`amd64`）。依次看当前与下次启动内核、headers、Secure Boot、驱动、PF 能力、VF 数量和最终验证结果。
 
 ![本机的 Intel 核显未暴露 VF 能力，验证为 NOT READY](images/sriov.png)
 
@@ -18,23 +18,23 @@
 
 | 目标 | 在 4 → 1 内操作 | 如何核验或撤销 |
 | --- | --- | --- |
-| 只准备 IOMMU/VFIO | **8** 核对启动内核，写入基础参数和 VFIO 模块。amd64 会清理旧 i915 SR-IOV 启动参数 | 重启检查 `/proc/cmdline` 和 `/sys/kernel/iommu_groups/`。此步骤不绑定显卡 |
-| Intel 整卡 | **1** 用 `lspci -nnk` 找到目标 PCI 地址，确认备份、驱动绑定和显示风险后重启 | **6** 验证目标、vfio-pci、IOMMU 与 VF 状态。撤销前先解除 VM 占用，再选 **7**，重启检查宿主机驱动 |
-| Intel SR-IOV | **3** 按硬件和下次启动内核选版，按提示分阶段安装、重启、续跑，在支持范围内选 1–7 个 VF | 回到 **2** 核对实际内核、PF/VF 和验证结论。先解除来宾对 VF 的占用，再选 **4** 停用并保留 DKMS，或 **5** 清理及卸载 DKMS |
+| 只准备 IOMMU/VFIO | **8** 核对启动内核，写入基础参数（amd64 为 `intel_iommu=on`/`amd_iommu=on` + `iommu=pt`，arm64 为 `iommu.passthrough=1`）和 VFIO 模块。amd64 会清理旧 i915 SR-IOV 启动参数 | 重启检查 `/proc/cmdline` 和 `/sys/kernel/iommu_groups/`。此步骤不绑定显卡 |
+| Intel 整卡（仅 amd64） | **1** 用 `lspci -nnk` 找到目标 PCI 地址，确认备份、驱动绑定和显示风险后重启 | **6** 验证目标、vfio-pci、IOMMU 与 VF 状态。撤销前先解除 VM 占用，再选 **7**，重启检查宿主机驱动 |
+| Intel SR-IOV（仅 amd64） | **3** 按硬件和下次启动内核选版，按提示分阶段安装、重启、续跑，在支持范围内选 1–7 个 VF | 回到 **2** 核对实际内核、PF/VF 和验证结论。先解除来宾对 VF 的占用，再选 **4** 停用并保留 DKMS，或 **5** 清理及卸载 DKMS |
 
 启动项刷新失败时先别重启。需要恢复启动文件时核对 **10 → 2 → 5** 对应的备份。切换路径时先完成原模式的撤销和验证。
 
 ## 4 → 2 与 4 → 3 更新设备资料和固件
 
 - **2** 运行 `update-pciids` 更新 PCI 名称数据库。核对前后校验值和 `lspci -nn` 的设备名称。设备驱动需另行确认。
-- **3** 更新 APT 索引并安装固件提供包。检测到 PVE APT hook 时使用 pve-firmware，以 `--no-remove` 避免卸载其他包，检查 GuC/HuC 文件。实际加载情况还要查看内核日志。
+- **3**（仅 `amd64`）更新 APT 索引并安装固件提供包。检测到 PVE APT hook 时使用 pve-firmware，以 `--no-remove` 避免卸载其他包，检查 GuC/HuC 文件。实际加载情况还要查看内核日志。
 
 ## 4 → 4 给 VM 分配 GPU
 
 ![VM GPU 向导中的三种分配方法、卸载及清单](images/wizard.png)
 
 1. 选 **5** 查看所有 VM 的 hostpci 清单，核对设备占用。停机后保存 `qm config <VMID>` 输出。本文尖括号内容需换成实际值。
-2. 选 **1** 分配整张 GPU，要求 Q35 和 OVMF。选 **2** 给 Linux/FNOS 分配已验证的 VF。选 **3** 给 Windows 分配 VF，需要 `/usr/share/kvm` 下匹配的 Intel GOP，向导会设置 `x-vga=1` 和 `vga none`。提前准备来宾远程访问。
+2. 选 **1** 分配整张 GPU，要求 Q35 和 OVMF。选 **2** 给 Linux/FNOS 分配已验证的 VF。选 **3** 给 Windows 分配 VF，需要 `/usr/share/kvm` 下匹配的 Intel GOP，向导会设置 `x-vga=1` 和 `vga none`。提前准备来宾远程访问。（`1–3` 仅支持 `amd64`，`4–5` 在 `arm64` 亦可用。）
 3. 输入 VMID、PCI 地址和 hostpci 槽位（0–31，留空自动选择）。核对设备和变更计划。若整卡流程要求 ROM，只有确认型号和可信 SHA-256 后才指定，允许留空时可跳过。
 4. 复查 `qm config <VMID>`、`qm showcmd <VMID>`。命令能生成后仍需验证来宾启动、驱动、关机和再次启动。撤销用 **4** 指定要删除的槽位，并单独检查显示设置。
 
