@@ -1,0 +1,72 @@
+name: GitHub Release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '已存在的发布标签，例如 v0.1.0'
+        required: true
+        type: string
+permissions:
+  contents: write
+concurrency:
+  group: pvesail-release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+          fetch-depth: 0
+      - name: Verify tag matches project version
+        run: |
+          set -eu
+          git rev-parse --verify "refs/tags/$TAG^{commit}" >/dev/null
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::标签 $TAG 不符合 vX.Y.Z 格式"; exit 1; }
+          cargo_version=$(awk '/^\[package\]/{f=1;next} /^\[/{f=0} f && /^version *=/{gsub(/"/,"",$3); print $3; exit}' Cargo.toml)
+          lock_version=$(awk '/^name = "pvesail"$/{getline; gsub(/"/,"",$3); print $3; exit}' Cargo.lock)
+          [[ $TAG == "v$cargo_version" ]] || { echo "::error::标签 $TAG 与 Cargo.toml 版本 $cargo_version 不一致"; exit 1; }
+          [[ $lock_version == "$cargo_version" ]] || { echo "::error::Cargo.lock 版本 $lock_version 与 Cargo.toml 版本 $cargo_version 不一致"; exit 1; }
+          grep -qx "version='$TAG'" install.sh || { echo "::error::install.sh 版本与 $TAG 不一致"; exit 1; }
+          grep -qx "version=$TAG" site/install.sh || { echo "::error::site/install.sh 版本与 $TAG 不一致"; exit 1; }
+      - name: Build and package Linux amd64
+        run: |
+          set -eu
+          cargo test --locked
+          rustup target add x86_64-unknown-linux-musl
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo build --locked --release --target x86_64-unknown-linux-musl
+          mkdir -p dist
+          cp target/x86_64-unknown-linux-musl/release/pvesail dist/pvesail-linux-amd64
+          test "$(dist/pvesail-linux-amd64 --version)" = "PVESail $TAG"
+          dist/pvesail-linux-amd64 --help
+          bash -n install.sh
+          bash -n site/install.sh
+          cp install.sh dist/offline-install.sh
+          cp site/install.sh dist/install.sh
+          cd dist
+          sha256sum pvesail-linux-amd64 > SHA256SUMS
+          sed -i "s/^digest=.*/digest=$(cut -d' ' -f1 SHA256SUMS)/" install.sh
+          sha256sum install.sh offline-install.sh >> SHA256SUMS
+          sha256sum -c SHA256SUMS
+          sha256sum pvesail-linux-amd64 > offline-checksums
+          tar -czf pvesail-offline.tar.gz --transform=s/offline-install.sh/install.sh/ --transform=s/offline-checksums/SHA256SUMS/ pvesail-linux-amd64 offline-install.sh offline-checksums
+          rm offline-checksums
+          sha256sum pvesail-offline.tar.gz >> SHA256SUMS
+          echo "$GITHUB_SHA" > revision.txt
+          sha256sum -c SHA256SUMS
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          assets=(dist/pvesail-linux-amd64 dist/install.sh dist/offline-install.sh dist/pvesail-offline.tar.gz dist/SHA256SUMS dist/revision.txt)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${assets[@]}" --clobber
+          else
+            gh release create "$TAG" "${assets[@]}" --title "PVESail $TAG" --generate-notes --verify-tag
+          fi
