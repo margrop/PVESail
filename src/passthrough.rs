@@ -2411,13 +2411,15 @@ fn validate_intel_gop_for_bdf(gop: &str, bdf: &str) -> Result<String, String> {
 
 fn vm_supports_pcie_gpu(vmid: &str) -> Result<(), String> {
     let cfg = read_pve_vm_config(vmid)?;
-    let machine = cfg.get("machine").and_then(|v| v.as_str()).unwrap_or("");
-    let bios = cfg.get("bios").and_then(|v| v.as_str()).unwrap_or("");
-    if !machine.contains("q35") {
-        return Err(format!("VM machine 必须是 q35，当前为 {}", machine));
+    let machine_raw = cfg.get("machine").and_then(|v| v.as_str()).unwrap_or("");
+    let bios_raw = cfg.get("bios").and_then(|v| v.as_str()).unwrap_or("");
+    if !machine_raw.to_lowercase().contains("q35") {
+        let shown = if machine_raw.is_empty() { "默认 i440fx" } else { machine_raw };
+        return Err(format!("VM machine 必须是 q35，当前为 {}", shown));
     }
-    if bios != "OVMF" {
-        return Err(format!("VM BIOS 必须是 OVMF，当前为 {}", bios));
+    if !bios_raw.eq_ignore_ascii_case("ovmf") {
+        let shown = if bios_raw.is_empty() { "SeaBIOS" } else { bios_raw };
+        return Err(format!("VM BIOS 必须是 OVMF，当前为 {}", shown));
     }
     Ok(())
 }
