@@ -74,17 +74,43 @@ pub fn integrated_asset_provenance(name: &str) -> (&'static str, &'static str, &
         (
             "https://github.com/frankcrawford/it87",
             "20f2f2f4c92c",
-            "GPL-2.0",
+            "GPL-2.0-or-later (COPYING v2; dkms.conf modified)",
         )
     } else if base.starts_with("nct6687d-") {
-        ("embedded upstream source snapshot", "4d1600ba5662", "GPL-2.0")
+        (
+            "https://github.com/Fred78290/nct6687d",
+            "4d1600ba5662",
+            "GPL-2.0-or-later (LICENSE v2)",
+        )
     } else if base.starts_with("it5571-ec-hwmon-") {
-        ("embedded", "0.1", "GPL-2.0")
+        (
+            "PVE Assist internal driver (no public upstream)",
+            "0.1",
+            "GPL-2.0-only (COPYING lacks full license text)",
+        )
     } else if base.starts_with("radeon-reset-") {
         (
-            "RadeonResetBugFixService upstream archive",
+            "https://github.com/inga-lovinde/RadeonResetBugFix/releases/tag/v0.1.7",
             "0.1.7",
-            "see archive",
+            "Apache-2.0 (EXE; custom BAT wrapper unlicensed)",
+        )
+    } else if base == "amd-lucienne-cezanne-barcelo-gop-vbios.rom" {
+        (
+            "PVE Assist composite ROM: AMD Barcelo/Lucienne/Cezanne VBIOS + AMD GOP 2.23.0.17.10 (no public upstream)",
+            "VER017.010.000.031 / GOP 2.23.0.17.10",
+            "AMD binary license (modified composite; redistribution unverified)",
+        )
+    } else if base == "amd-phoenix-gop-vbios.rom" {
+        (
+            "PVE Assist composite ROM: AMD Phoenix VBIOS + AMD GOP 3.8.8 (no public upstream)",
+            "VER022.012.000.027 / GOP 3.8.8",
+            "AMD binary license (modified composite; redistribution unverified)",
+        )
+    } else if base == "amd-raphael-gop-vbios.rom" {
+        (
+            "PVE Assist composite ROM: AMD Raphael VBIOS + AMD GOP 3.8.8 (closest public: isc30/ryzen-gpu-passthrough-proxmox)",
+            "VER032.019.000.008 / GOP 3.8.8",
+            "AMD binary license (modified composite; redistribution unverified)",
         )
     } else {
         (
