@@ -24,6 +24,22 @@ curl -qfsS https://pvesail.margrop.net/install.sh -o /root/pvesail-install.sh &&
 
 安装器自动下载最新正式版本 tar.gz 压缩包，校验压缩包与程序 SHA-256 和版本，已有程序会先备份。运行 `pvesail --help` 查看命令。匿名统计默认关闭，只有给官网安装脚本显式添加 `--report` 才会上报本次结果。详见[统计与隐私](telemetry/README.md)。
 
+## 实机预览
+
+在 PVE 9.3.1 上运行 `pvesail`，输入编号进入对应功能。以下两张截图来自 PVESail v0.1.0 测试节点。
+
+<p align="center">
+  <a href="docs/wiki/images/main.png"><img src="docs/wiki/images/main.png" alt="PVESail 中文主菜单，列出换源、概要增强、直通、CPU 调频和存储等 12 个入口" width="640"></a>
+</p>
+
+选择 **6 → 1** 查看 CPU 驱动、调频策略、频率范围和封装功耗。只想查看状态时，也可以直接运行 `pvesail --diagnose-cpu`。
+
+<p align="center">
+  <a href="docs/wiki/images/freq.png"><img src="docs/wiki/images/freq.png" alt="Intel CPU 诊断结果，当前调频策略为 performance，频率范围为 1.20 至 2.70 GHz" width="720"></a>
+</p>
+
+[查看全部 12 个菜单入口的实机图解](docs/wiki/Guide.md) · [了解 CPU 调频与功耗读数](docs/wiki/Monitoring.md)
+
 ## 从源码构建
 
 在与目标节点架构兼容的 Linux 构建机上准备稳定版 Rust、Cargo 和系统链接器。进入源码根目录，以普通用户执行以下命令。
