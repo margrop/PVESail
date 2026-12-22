@@ -20,7 +20,7 @@ cargo build --release --locked
 sha256sum target/release/pvesail
 ```
 
-预期输出包含 `PVESail v0.1.0`。保留源码提交号和 SHA-256，使用受信任的渠道传输文件。macOS 原生构建产物不能直接在 PVE 上运行。
+预期输出包含 `PVESail v0.2.0`。保留源码提交号和 SHA-256，使用受信任的渠道传输文件。macOS 原生构建产物不能直接在 PVE 上运行。
 
 ## 2. 在节点上检查冲突
 

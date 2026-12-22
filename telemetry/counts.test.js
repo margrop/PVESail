@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {valid, summarize, record} from './counts.js';
 test('only accepts the two enumerated fields',()=>{
-  const sample = {event:'install',version:'v0.1.0'};
+  const sample = {event:'install',version:'v0.2.0'};
   assert.ok(valid(sample));
   for (const value of [null, {}, {...sample,ip:'test'}, {...sample,event:'other'}, {...sample,version:'test'}])
     assert.equal(valid(value),false);

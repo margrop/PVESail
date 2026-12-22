@@ -11,7 +11,7 @@
 <div id="chart" aria-hidden="true"></div><div class="row" id="labels"></div>
 <details><summary>查看每日明细</summary><table><thead><tr><th>日期</th><th>新安装</th><th>覆盖安装</th><th>失败</th></tr></thead><tbody></tbody></table></details></section>
 <p>仅统计选择了 <code>--report</code> 的在线安装。以目标路径是否已有程序区分新安装和覆盖安装。成功率为两者之和除以所有收到的事件。前置检查失败、网络中断或上报失败可能不计入。</p>
-<p>应用只记录 UTC 日期和分类计数，版本固定为 v0.1.0。数据来自自愿上报，可能重复或被模拟，不代表独立设备数。平台处理请求时可能接触 IP 等连接信息。<a href="https://pvesail.margrop.net/#privacy">隐私说明</a></p>
+<p>应用只记录 UTC 日期和分类计数，版本固定为 v0.2.0。数据来自自愿上报，可能重复或被模拟，不代表独立设备数。平台处理请求时可能接触 IP 等连接信息。<a href="https://pvesail.margrop.net/#privacy">隐私说明</a></p>
 </main><script>
 const $=s=>document.querySelector(s);
 fetch('/api/events').then(r=>{if(!r.ok)throw Error();return r.json()}).then(({days,totals,version})=>{

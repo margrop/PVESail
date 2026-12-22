@@ -1,14 +1,14 @@
 import { get, put, BlobPreconditionFailedError } from '@vercel/blob';
 
 const options = { access: 'private' };
-const file = 'daily-v1.json';
+const file = 'daily-v2.json';
 const day = 86400000;
 const date = t => new Date(t).toISOString().slice(0,10);
 const keys = ['install','update','failure'];
 
 export function valid(body) {
   return !!body && Object.keys(body).length === 2 &&
-    body.version === 'v0.1.0' && keys.includes(body.event);
+    body.version === 'v0.2.0' && keys.includes(body.event);
 }
 
 export function summarize(records, now = Date.now()) {
@@ -18,7 +18,7 @@ export function summarize(records, now = Date.now()) {
   });
   const totals = Object.fromEntries(keys.map(key =>
     [key, days.reduce((sum, row) => sum + row[key], 0)]));
-  return {version:'v0.1.0', timezone:'UTC', days, totals};
+  return {version:'v0.2.0', timezone:'UTC', days, totals};
 }
 
 async function read() {
