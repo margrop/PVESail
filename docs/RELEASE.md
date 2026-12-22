@@ -21,7 +21,7 @@
 
 ## 每次发布
 
-推送 `vX.Y.Z` 标签会触发 [GitHub Release 工作流](../.github/workflows/release.yml)：校验标签与 Cargo.toml、Cargo.lock、install.sh、site/install.sh 的版本一致，在 Linux 上测试并构建 amd64 与 arm64，创建 GitHub Release 并上传 `pvesail-linux-amd64`、`pvesail-linux-arm64`、`install.sh`、`offline-install.sh`、`pvesail-offline.tar.gz`、`SHA256SUMS` 和 `revision.txt`。也可在 Actions 页手动运行该工作流并填写已存在的标签。
+推送 `vX.Y.Z` 标签会触发 [GitHub Release 工作流](../.github/workflows/release.yml)：校验标签与 Cargo.toml、Cargo.lock、install.sh 的版本一致，在 Linux 上测试并构建 amd64 与 arm64，创建 GitHub Release 并上传 `pvesail-linux-amd64`、`pvesail-linux-arm64`、`install.sh`、`offline-install.sh`、`pvesail-offline.tar.gz`、`SHA256SUMS` 和 `revision.txt`。也可在 Actions 页手动运行该工作流并填写已存在的标签。
 
 - [ ] 核对 Cargo.toml、Cargo.lock、安装脚本和版本示例。记录标签对应的提交、工具链与构建环境。
 - [ ] 完成下列人工检查后推送标签：`git tag -a v0.1.0 -m "PVESail v0.1.0" && git push origin v0.1.0`。

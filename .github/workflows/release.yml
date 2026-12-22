@@ -33,7 +33,6 @@ jobs:
           [[ $TAG == "v$cargo_version" ]] || { echo "::error::标签 $TAG 与 Cargo.toml 版本 $cargo_version 不一致"; exit 1; }
           [[ $lock_version == "$cargo_version" ]] || { echo "::error::Cargo.lock 版本 $lock_version 与 Cargo.toml 版本 $cargo_version 不一致"; exit 1; }
           grep -qx "version='$TAG'" install.sh || { echo "::error::install.sh 版本与 $TAG 不一致"; exit 1; }
-          grep -qx "version=$TAG" site/install.sh || { echo "::error::site/install.sh 版本与 $TAG 不一致"; exit 1; }
       - name: Build and package Linux amd64 and arm64
         run: |
           set -eu
@@ -57,10 +56,6 @@ jobs:
           cp site/install.sh dist/install.sh
           cd dist
           sha256sum pvesail-linux-amd64 pvesail-linux-arm64 > SHA256SUMS
-          digest_amd64=$(awk '$2 == "pvesail-linux-amd64" {print $1}' SHA256SUMS)
-          digest_arm64=$(awk '$2 == "pvesail-linux-arm64" {print $1}' SHA256SUMS)
-          sed -i "s/^digest_amd64=.*/digest_amd64=$digest_amd64/" install.sh
-          sed -i "s/^digest_arm64=.*/digest_arm64=$digest_arm64/" install.sh
           sha256sum install.sh offline-install.sh >> SHA256SUMS
           sha256sum -c SHA256SUMS
           sha256sum pvesail-linux-amd64 pvesail-linux-arm64 > offline-checksums

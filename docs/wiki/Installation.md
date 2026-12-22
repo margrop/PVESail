@@ -4,7 +4,7 @@
 
 ## 官网安装
 
-访问 [PVESail 官网](https://pvesail.margrop.net/#install) 选择在线或离线安装。在线安装脚本按节点架构下载 Linux amd64 或 arm64 程序，按脚本内的 SHA-256 校验并检查版本。它不会启动菜单或安装依赖。勾选自愿统计时，命令会追加 `--report`，只对本次执行生效。[查看统计说明](https://pvesail-telemetry.margrop.net/)。
+访问 [PVESail 官网](https://pvesail.margrop.net/#install) 选择在线或离线安装。在线安装脚本自动从 GitHub Releases 获取最新正式版本的 tar.gz 压缩包与 SHA256SUMS，校验压缩包完整性，并按节点架构提取与校验 Linux amd64 或 arm64 程序及版本。它不会启动菜单或安装依赖。勾选自愿统计时，命令会追加 `--report`，只对本次执行生效。[查看统计说明](https://pvesail-telemetry.margrop.net/)。
 
 无外网的节点可以从其他电脑下载[离线包](https://pvesail.margrop.net/pvesail-offline.tar.gz)和[校验清单](https://pvesail.margrop.net/SHA256SUMS)，按官网离线选项中的命令验证并安装。哈希可用于检查下载完整性，无法独立验证发布者身份。
 
