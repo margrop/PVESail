@@ -1,0 +1,81 @@
+name: Sync GitHub Wiki
+on:
+  push:
+    branches: [main]
+    paths: ['docs/wiki/**', '.github/workflows/sync-wiki.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: pvesail-wiki
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sync docs/wiki to GitHub Wiki
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          wiki_dir=$(mktemp -d)
+          trap 'rm -rf "$wiki_dir"' EXIT
+
+          if ! git clone "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.wiki.git" "$wiki_dir" 2>&1; then
+            echo "::error::无法克隆 ${REPO}.wiki.git。请先在 https://github.com/${REPO}/wiki 点击 'Create the first page' 并保存一次以初始化 Wiki 仓库，然后重新运行此工作流。"
+            exit 1
+          fi
+
+          find "$wiki_dir" -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
+          cp -R docs/wiki/. "$wiki_dir/"
+
+          python3 - "$wiki_dir" "$REPO" << 'PY'
+          import glob
+          import os
+          import posixpath
+          import re
+          import sys
+
+          wiki_dir, repo = sys.argv[1], sys.argv[2]
+          pattern = re.compile(r'(!?\[[^\]]*\]\()([^)]+)(\))')
+
+          def rewrite(match):
+              prefix, target, suffix = match.groups()
+              if not target.startswith('..'):
+                  return match.group(0)
+              if '#' in target:
+                  rel_path, anchor = target.split('#', 1)
+                  frag = '#' + anchor
+              else:
+                  rel_path, frag = target, ''
+              resolved = posixpath.normpath(posixpath.join('docs/wiki', rel_path))
+              if resolved.startswith('..'):
+                  return match.group(0)
+              if prefix.startswith('!'):
+                  url = f'https://raw.githubusercontent.com/{repo}/main/{resolved}{frag}'
+              else:
+                  url = f'https://github.com/{repo}/blob/main/{resolved}{frag}'
+              return f'{prefix}{url}{suffix}'
+
+          for md_path in sorted(glob.glob(os.path.join(wiki_dir, '*.md'))):
+              with open(md_path, 'r', encoding='utf-8') as f:
+                  original = f.read()
+              updated = pattern.sub(rewrite, original)
+              if updated != original:
+                  with open(md_path, 'w', encoding='utf-8') as f:
+                      f.write(updated)
+          PY
+
+          cd "$wiki_dir"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          if git diff --cached --quiet; then
+            echo "GitHub Wiki is already up to date."
+            exit 0
+          fi
+          git commit -m "Sync docs/wiki from ${SHA:0:7}"
+          git push origin HEAD

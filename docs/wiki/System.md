@@ -1,6 +1,6 @@
 # 软件源、系统维护与启动
 
-[实机图解目录](Guide.md) · [恢复指南](Recovery.md)
+[实机图解目录](Guide.md) · [架构与安全](Architecture-and-Files.md) · [恢复指南](Recovery.md)
 
 ## 1 换源并升级系统
 
@@ -8,7 +8,7 @@
 
 ![软件源报告末尾的 PVE 仓库及容器模板 URL](images/sources.png)
 
-**1** 会备份相关配置，设置 DNS 和中科大 Debian、PVE、Ceph 源，运行 `dpkg --configure -a`、APT 更新和 `dist-upgrade -y`。核对企业订阅、集群升级顺序、Ceph 版本、第三方仓库、内部域名解析和根分区空间后再确认。完成后还可以单独选择 LXC 镜像。
+**1** 会备份相关配置，设置 DNS（`223.5.5.5`、`8.8.8.8`、`1.1.1.1`）和中科大 Debian、PVE、Ceph 源，隔离畸形或冲突源文件到 `/var/lib/pvesail/quarantined-sources/`，再运行 `dpkg --configure -a`、APT 更新和 `dist-upgrade -y`。**arm64 平台会自动跳过 Ceph 源**（Proxmox Ceph 仓库不提供 arm64 包）。核对企业订阅、集群升级顺序、Ceph 版本、第三方仓库、内部域名解析和根分区空间后再确认。完成后还可以单独选择 LXC 镜像。
 
 ![选项 1 的整机升级确认，本次停在这里](images/upgrade.png)
 
