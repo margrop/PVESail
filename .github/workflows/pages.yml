@@ -17,22 +17,34 @@ jobs:
       - run: |
           set -eu
           cargo test --locked
-          rustup target add x86_64-unknown-linux-musl
+          rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo build --locked --release --target x86_64-unknown-linux-musl
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo build --locked --release --target aarch64-unknown-linux-musl
           cp target/x86_64-unknown-linux-musl/release/pvesail site/pvesail-linux-amd64
+          cp target/aarch64-unknown-linux-musl/release/pvesail site/pvesail-linux-arm64
           test "$(site/pvesail-linux-amd64 --version)" = 'PVESail v0.1.0'
           site/pvesail-linux-amd64 --help
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-user
+          qemu_aarch64=$(command -v qemu-aarch64 || command -v qemu-aarch64-static)
+          test "$("$qemu_aarch64" site/pvesail-linux-arm64 --version)" = 'PVESail v0.1.0'
+          "$qemu_aarch64" site/pvesail-linux-arm64 --help
+          bash -n install.sh
           bash -n site/install.sh
           cp install.sh site/offline-install.sh
           cd site
-          sha256sum pvesail-linux-amd64 > SHA256SUMS
-          sed -i "s/^digest=.*/digest=$(cut -d' ' -f1 SHA256SUMS)/" install.sh
+          sha256sum pvesail-linux-amd64 pvesail-linux-arm64 > SHA256SUMS
+          digest_amd64=$(awk '$2 == "pvesail-linux-amd64" {print $1}' SHA256SUMS)
+          digest_arm64=$(awk '$2 == "pvesail-linux-arm64" {print $1}' SHA256SUMS)
+          sed -i "s/^digest_amd64=.*/digest_amd64=$digest_amd64/" install.sh
+          sed -i "s/^digest_arm64=.*/digest_arm64=$digest_arm64/" install.sh
           sha256sum install.sh offline-install.sh >> SHA256SUMS
           sha256sum -c SHA256SUMS
-          sha256sum pvesail-linux-amd64 > offline-checksums
-          tar -czf pvesail-offline.tar.gz --transform=s/offline-install.sh/install.sh/ --transform=s/offline-checksums/SHA256SUMS/ pvesail-linux-amd64 offline-install.sh offline-checksums
+          sha256sum pvesail-linux-amd64 pvesail-linux-arm64 > offline-checksums
+          tar -czf pvesail-offline.tar.gz --transform=s/offline-install.sh/install.sh/ --transform=s/offline-checksums/SHA256SUMS/ pvesail-linux-amd64 pvesail-linux-arm64 offline-install.sh offline-checksums
           rm offline-checksums
           sha256sum pvesail-offline.tar.gz >> SHA256SUMS
+          sha256sum -c SHA256SUMS
           echo "$GITHUB_SHA" > revision.txt
       - uses: actions/upload-pages-artifact@v3
         with:

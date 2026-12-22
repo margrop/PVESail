@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
-# PVESail official installer. The Linux build inserts its SHA-256 before deployment.
+# PVESail official installer. The Linux build inserts per-architecture SHA-256 before deployment.
 set -euo pipefail
-digest=NOT_BUILT
+digest_amd64=NOT_BUILT
+digest_arm64=NOT_BUILT
 base=https://pvesail.margrop.net
 dest=/usr/local/bin/pvesail
 version=v0.1.0
 fail() { echo "PVESail: $*" >&2; exit 1; }
+case "$(uname -m)" in
+  x86_64) arch=amd64; digest=$digest_amd64 ;;
+  aarch64|arm64) arch=arm64; digest=$digest_arm64 ;;
+  *) fail '需要 Linux amd64 或 arm64' ;;
+esac
 case "${1:-}" in
   --help|-h) echo '用法：bash install.sh [--report]；默认不发送统计。--report 仅提交本次安装结果及程序版本。'; exit 0 ;;
   ''|--report) ;;
@@ -13,7 +19,7 @@ case "${1:-}" in
 esac
 (( $# <= 1 )) || fail '参数过多'
 (( EUID == 0 )) || fail '请使用 root 在 PVE 9.x 节点运行'
-[[ $(uname -sm) == 'Linux x86_64' && $(dpkg --print-architecture) == amd64 ]] || fail '需要 Linux amd64'
+[[ $(uname -s) == 'Linux' && $(dpkg --print-architecture) == "$arch" ]] || fail "需要 Linux $arch"
 [[ $(dpkg-query -W -f='${Version}' pve-manager) == 9.* ]] || fail '仅适用于 PVE 9.x'
 [[ $digest =~ ^[a-f0-9]{64}$ ]] || fail '请使用官网已构建的安装脚本'
 [[ ! -L $dest && ( ! -e $dest || -f $dest ) ]] || fail '目标路径异常'
@@ -33,7 +39,7 @@ finish() {
   exit "$status"
 }
 trap finish EXIT
-curl -qfS --proto '=https' --connect-timeout 12 --max-time 180 --retry 2 "$base/pvesail-linux-amd64" -o "$tmp"
+curl -qfS --proto '=https' --connect-timeout 12 --max-time 180 --retry 2 "$base/pvesail-linux-$arch" -o "$tmp"
 printf '%s  %s\n' "$digest" "$tmp" | sha256sum -c - || fail '程序校验失败，原文件未改动'
 chmod 0755 "$tmp"
 [[ $("$tmp" --version) == "PVESail $version" ]] || fail '程序版本不匹配'

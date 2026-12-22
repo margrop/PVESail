@@ -235,6 +235,56 @@ mod tests {
     }
 
     #[test]
+    fn cpu_vendor_detects_arm_and_x86() {
+        assert_eq!(
+            cpu::detect_cpu_vendor_from_text("vendor_id : GenuineIntel"),
+            "Intel"
+        );
+        assert_eq!(
+            cpu::detect_cpu_vendor_from_text("vendor_id : AuthenticAMD"),
+            "AMD"
+        );
+        assert_eq!(
+            cpu::detect_cpu_vendor_from_text("CPU implementer : 0x41\nCPU architecture: 8"),
+            "ARM"
+        );
+        assert_eq!(cpu::detect_cpu_vendor_from_text("unknown"), "unknown");
+    }
+
+    #[test]
+    fn iommu_args_cover_arm_and_x86() {
+        assert_eq!(
+            passthrough::iommu_args_for("arm64", "GenuineIntel"),
+            "iommu.passthrough=1"
+        );
+        assert_eq!(
+            passthrough::iommu_args_for("amd64", "GenuineIntel"),
+            "intel_iommu=on iommu=pt"
+        );
+        assert_eq!(
+            passthrough::iommu_args_for("amd64", "AuthenticAMD"),
+            "amd_iommu=on iommu=pt"
+        );
+        assert_eq!(passthrough::iommu_args_for("amd64", ""), "iommu=pt");
+    }
+
+    #[test]
+    fn lxc_template_selection_matches_arch() {
+        assert!(lxc::template_matches_arch(
+            "debian-13-standard_13.6-1_arm64.tar.zst",
+            "arm64"
+        ));
+        assert!(!lxc::template_matches_arch(
+            "debian-13-standard_13.6-1_amd64.tar.zst",
+            "arm64"
+        ));
+        assert!(lxc::template_matches_arch(
+            "debian-13-standard_13.6-1_amd64.tar.zst",
+            "amd64"
+        ));
+    }
+
+    #[test]
     fn lxc_http_error_maps_categories() {
         assert!(lxc::lxc_http_error("dial tcp: no such host").contains("DNS"));
         assert!(lxc::lxc_http_error("context deadline exceeded").contains("超时"));

@@ -11,7 +11,7 @@
 
 ## 首次操作顺序
 
-1. 在测试节点执行 `pveversion` 与 `dpkg --print-architecture`，确认是 PVE 9.x 和 amd64。
+1. 在测试节点执行 `pveversion` 与 `dpkg --print-architecture`，确认是 PVE 9.x 和 amd64 或 arm64（arm64 需 PVE 9.2+，主要面向 NVIDIA Grace 等 UEFI ARMv9 平台）。
 2. 确认控制台能独立登录。备份重要虚拟机、容器及节点配置，并确认备份可以在另一台机器上读取。
 3. 核对程序来源和校验值。运行 `pvesail --version` 确认版本。
 4. 先记录诊断输出，再一次改变一项设置。记录菜单路径、备份目录和重启前后的差异。

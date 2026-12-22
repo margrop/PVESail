@@ -17,6 +17,34 @@ use sha2::{Digest, Sha256};
 
 pub const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 pub const STATE_DIR: &str = "/var/lib/pvesail";
+
+/// Host Debian architecture, matching `dpkg --print-architecture`.
+pub fn host_arch() -> String {
+    let out = command_output("dpkg", &["--print-architecture"]);
+    let arch = out.trim();
+    if arch == "amd64" || arch == "arm64" {
+        return arch.to_string();
+    }
+    match std::env::consts::ARCH {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        other => other,
+    }
+    .to_string()
+}
+
+/// Reject features that only have an x86_64 implementation.
+pub fn require_amd64(feature: &str) -> Result<(), String> {
+    if host_arch() == "amd64" {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} 仅支持 amd64（x86_64）宿主机，当前架构为 {}；ARM 平台请使用通用入口或手动配置",
+            feature,
+            host_arch()
+        ))
+    }
+}
 pub const BACKUP_DIR: &str = "/var/lib/pvesail/backups";
 pub const STATE_FILE: &str = "/var/lib/pvesail/state.json";
 

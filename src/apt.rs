@@ -531,7 +531,11 @@ impl App {
                 r"(deb\.debian\.org|security\.debian\.org|mirrors\.ustc\.edu\.cn/debian|mirrors\.tuna\.tsinghua\.edu\.cn/debian|mirrors\.nju\.edu\.cn/debian|mirrors\.aliyun\.com/debian|mirrors\.cloud\.tencent\.com/debian|repo\.huaweicloud\.com/debian|mirrors\.163\.com/debian)",
                 &["/etc/apt/sources.list".to_string()],
             )?;
-            write_ceph_ustc_repo()?;
+            if crate::util::host_arch() == "amd64" {
+                write_ceph_ustc_repo()?;
+            } else {
+                println!("当前为 arm64 平台，Proxmox Ceph 仓库未提供 arm64 包，已跳过 Ceph 软件源。");
+            }
             let _ = patch_file_replace(
                 "/usr/share/perl5/PVE/CLI/pveceph.pm",
                 "http://download.proxmox.com",

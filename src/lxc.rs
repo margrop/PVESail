@@ -20,6 +20,10 @@ pub fn valid_template_name(name: &str) -> bool {
     re.is_match(name) && !name.contains("..")
 }
 
+pub fn template_matches_arch(name: &str, arch: &str) -> bool {
+    name.starts_with("debian-13-standard_") && name.contains(&format!("_{}.tar.", arch))
+}
+
 pub fn lxc_http_error(err: &str) -> String {
     let lower = err.to_lowercase();
     if lower.contains("no such host") || lower.contains("dns") {
@@ -42,8 +46,12 @@ pub fn probe_lxc(base: &str, template: &str, timeout_s: u64) -> Result<String, S
     if base != USTC_IMAGES && base != OFFICIAL_IMAGES {
         return Err("未识别的镜像".to_string());
     }
+    let arch = crate::util::host_arch();
     if !template.is_empty() && !valid_template_name(template) {
-        return Err("仅接受模板文件名，如 debian-13-standard_版本_amd64.tar.zst".to_string());
+        return Err(format!(
+            "仅接受模板文件名，如 debian-13-standard_版本_{}.tar.zst",
+            arch
+        ));
     }
 
     // 1. Index
@@ -71,7 +79,7 @@ pub fn probe_lxc(base: &str, template: &str, timeout_s: u64) -> Result<String, S
     let chosen = if template.is_empty() {
         names
             .iter()
-            .find(|n| n.starts_with("debian-13-standard_") && n.contains("_amd64.tar."))
+            .find(|n| template_matches_arch(n, &arch))
             .cloned()
             .or_else(|| names.first().cloned())
     } else {

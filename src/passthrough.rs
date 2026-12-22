@@ -817,8 +817,10 @@ fn require_no_managed_whole_gpu() -> Result<(), String> {
     Ok(())
 }
 
-pub fn iommu_args() -> String {
-    let cpuinfo = fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+pub fn iommu_args_for(arch: &str, cpuinfo: &str) -> String {
+    if arch == "arm64" {
+        return "iommu.passthrough=1".to_string();
+    }
     if cpuinfo.contains("GenuineIntel") {
         "intel_iommu=on iommu=pt".to_string()
     } else if cpuinfo.contains("AuthenticAMD") {
@@ -826,6 +828,11 @@ pub fn iommu_args() -> String {
     } else {
         "iommu=pt".to_string()
     }
+}
+
+pub fn iommu_args() -> String {
+    let cpuinfo = fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+    iommu_args_for(&crate::util::host_arch(), &cpuinfo)
 }
 
 fn grub_default_kernel_args(path: &str) -> String {
@@ -1053,9 +1060,15 @@ pub fn enable_iommu(a: &mut App) -> Result<(), String> {
     }
     let args = iommu_args();
     let words: Vec<String> = args.split_whitespace().map(|s| s.to_string()).collect();
+    let cleanup = if crate::util::host_arch() == "amd64" {
+        "，清理旧 i915 SR-IOV 启动参数"
+    } else {
+        "（arm64 SMMU 由固件/ACPI 启用，无需 intel_iommu/amd_iommu）"
+    };
     if !a.confirm(&format!(
-        "将写入纯 IOMMU/VFIO 基础参数：{}，清理旧 i915 SR-IOV 启动参数，并向 /etc/modules 加入 vfio 模块。该操作需要重启后生效，继续？",
-        words.join(" ")
+        "将写入纯 IOMMU/VFIO 基础参数：{}，{}并向 /etc/modules 加入 vfio 模块。该操作需要重启后生效，继续？",
+        words.join(" "),
+        cleanup
     )) {
         return Err(ERR_CANCELLED.to_string());
     }
@@ -1398,6 +1411,7 @@ fn whole_gpu_ready_for_assignment() -> Result<(), String> {
 }
 
 pub fn configure_intel_whole_gpu(a: &mut App) -> Result<(), String> {
+    crate::util::require_amd64("Intel 整卡 VFIO 直通")?;
     let mut state = load_passthrough_state(PASSTHROUGH_STATE_PATH).unwrap_or_default();
     if let Some(cfg) = state.whole_gpu.as_ref() {
         if whole_gpu_managed_config(&cfg.device_id).is_ok() {
@@ -1455,6 +1469,7 @@ pub fn configure_intel_whole_gpu(a: &mut App) -> Result<(), String> {
 }
 
 pub fn verify_intel_whole_gpu(a: &mut App) -> Result<(), String> {
+    crate::util::require_amd64("Intel 整卡 VFIO 验证")?;
     let mut state = load_passthrough_state(PASSTHROUGH_STATE_PATH).unwrap_or_default();
     let boot_id = read_trim("/proc/sys/kernel/random/boot_id");
     let config = read_trim(WHOLE_GPU_CONF);
@@ -1483,6 +1498,7 @@ pub fn verify_intel_whole_gpu(a: &mut App) -> Result<(), String> {
 }
 
 pub fn disable_intel_whole_gpu(a: &mut App) -> Result<(), String> {
+    crate::util::require_amd64("Intel 整卡 VFIO 撤销")?;
     let mut state = load_passthrough_state(PASSTHROUGH_STATE_PATH).unwrap_or_default();
     let Some(cfg) = state.whole_gpu.clone() else {
         return Err("没有工具管理的整卡 VFIO 配置".to_string());
@@ -1670,6 +1686,7 @@ fn reserved_intel_vfs() -> Result<(), String> {
 }
 
 pub fn configure_sriov(a: &mut App) -> Result<(), String> {
+    crate::util::require_amd64("Intel 核显 SR-IOV")?;
     require_no_managed_whole_gpu()?;
     let target_kernel = select_target_boot_kernel(a)?;
     if target_kernel.is_empty() {
@@ -1773,6 +1790,7 @@ pub fn configure_sriov(a: &mut App) -> Result<(), String> {
 }
 
 pub fn configure_whole_gpu_mode(a: &mut App, purge_dkms: bool) -> Result<(), String> {
+    crate::util::require_amd64("Intel 核显 SR-IOV 停用")?;
     require_no_managed_whole_gpu()?;
     let mut state = load_passthrough_state(PASSTHROUGH_STATE_PATH).unwrap_or_default();
     let devices = intel_graphics_sriov_devices("/sys/bus/pci/devices");
@@ -2518,6 +2536,7 @@ pub fn vm_gpu_wizard(a: &mut App) -> Result<(), String> {
                 a.show_text("VM hostpci 清单", &text);
             }
             "1" | "2" | "3" => {
+                crate::util::require_amd64("VM GPU / SR-IOV 分配向导")?;
                 let vmid = validate_vmid(&a.prompt("请输入 VMID"))?;
                 if !vm_exists(&vmid) {
                     return Err(format!("VM {} 不存在", vmid));
@@ -2919,6 +2938,7 @@ pub fn update_pci_ids(a: &mut App) -> Result<(), String> {
 }
 
 pub fn update_intel_firmware(a: &mut App) -> Result<(), String> {
+    crate::util::require_amd64("Intel 核显固件更新")?;
     let provider = if Path::new("/usr/share/proxmox-ve/pve-apt-hook").exists() {
         "pve-firmware"
     } else {
@@ -3414,8 +3434,12 @@ impl App {
                     }
                 }
                 "2" => {
-                    let text = extended_i915_sriov_status_text();
-                    self.show_text("Intel 核显 SR-IOV 状态", &text);
+                    if let Err(e) = crate::util::require_amd64("Intel 核显 SR-IOV 状态") {
+                        self.message(&format!("错误：{}", e));
+                    } else {
+                        let text = extended_i915_sriov_status_text();
+                        self.show_text("Intel 核显 SR-IOV 状态", &text);
+                    }
                 }
                 "3" => {
                     if let Err(e) = configure_sriov(self) {

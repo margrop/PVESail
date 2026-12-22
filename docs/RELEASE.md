@@ -6,7 +6,7 @@
 - [ ] 完成[第三方材料审查](../THIRD_PARTY.md)，尤其是 Windows 工具、安装脚本和模板。无法确认授权的文件不得进入公开提交或构建产物。移除附件时同步修改 src/assets.rs 并重测。AMD ROM 已不再内嵌；如重新引入须先确认再分发授权。
 - [ ] 验证 install.sh 本地安装和离线校验，确认更新说明指向当前仓库，并核对外部网络请求。
 - [ ] 用 `git status --short --ignored`、`git diff --cached --stat` 和 `git diff --cached` 检查待提交内容。检查历史和发布包，排除 analysis、artifacts、target、私人配置、凭证和未授权文件。忽略规则无法清除已提交的内容。
-- [ ] 从干净检出在 Linux amd64 运行[构建与测试](../CONTRIBUTING.md)。在可恢复的 PVE 9.x 测试节点验证诊断、菜单启动、备份恢复、升级和卸载，记录实际测试范围。
+- [ ] 从干净检出在 Linux amd64/arm64 运行[构建与测试](../CONTRIBUTING.md)。在可恢复的 PVE 9.x 测试节点验证诊断、菜单启动、备份恢复、升级和卸载，记录实际测试范围。
 - [ ] 在 GitHub 开启私密漏洞报告，确认 [SECURITY.md](../SECURITY.md) 中的渠道可用。检查 Issues 模板和 PR 模板。
 
 ## 仓库展示
@@ -21,7 +21,7 @@
 
 ## 每次发布
 
-推送 `vX.Y.Z` 标签会触发 [GitHub Release 工作流](../.github/workflows/release.yml)：校验标签与 Cargo.toml、Cargo.lock、install.sh、site/install.sh 的版本一致，在 Linux amd64 上测试并构建，创建 GitHub Release 并上传 `pvesail-linux-amd64`、`install.sh`、`offline-install.sh`、`pvesail-offline.tar.gz`、`SHA256SUMS` 和 `revision.txt`。也可在 Actions 页手动运行该工作流并填写已存在的标签。
+推送 `vX.Y.Z` 标签会触发 [GitHub Release 工作流](../.github/workflows/release.yml)：校验标签与 Cargo.toml、Cargo.lock、install.sh、site/install.sh 的版本一致，在 Linux 上测试并构建 amd64 与 arm64，创建 GitHub Release 并上传 `pvesail-linux-amd64`、`pvesail-linux-arm64`、`install.sh`、`offline-install.sh`、`pvesail-offline.tar.gz`、`SHA256SUMS` 和 `revision.txt`。也可在 Actions 页手动运行该工作流并填写已存在的标签。
 
 - [ ] 核对 Cargo.toml、Cargo.lock、安装脚本和版本示例。记录标签对应的提交、工具链与构建环境。
 - [ ] 完成下列人工检查后推送标签：`git tag -a v0.1.0 -m "PVESail v0.1.0" && git push origin v0.1.0`。

@@ -33,9 +33,33 @@ pub fn cpu_policy_dirs() -> Vec<String> {
 pub fn cpu_model() -> String {
     let text = fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
     for line in text.split('\n') {
-        if let Some(rest) = line.strip_prefix("model name") {
-            if let Some((_, v)) = rest.split_once(':') {
-                return v.trim().to_string();
+        for key in ["model name", "Hardware"] {
+            if let Some(rest) = line.strip_prefix(key) {
+                if let Some((_, v)) = rest.split_once(':') {
+                    let v = v.trim();
+                    if !v.is_empty() {
+                        return v.to_string();
+                    }
+                }
+            }
+        }
+    }
+    for path in ["/proc/device-tree/model", "/sys/firmware/devicetree/base/model"] {
+        if let Ok(data) = fs::read(path) {
+            let model = String::from_utf8_lossy(&data)
+                .trim_matches('\0')
+                .trim()
+                .to_string();
+            if !model.is_empty() {
+                return model;
+            }
+        }
+    }
+    for line in command_output("lscpu", &[]).split('\n') {
+        if let Some(v) = line.trim().strip_prefix("Model name:") {
+            let v = v.trim();
+            if !v.is_empty() {
+                return v.to_string();
             }
         }
     }
@@ -48,6 +72,12 @@ pub fn detect_cpu_vendor_from_text(text: &str) -> String {
         "Intel".to_string()
     } else if lower.contains("authenticamd") || lower.contains("amd") {
         "AMD".to_string()
+    } else if lower.contains("cpu implementer")
+        || lower.contains("aarch64")
+        || lower.contains("armv8")
+        || lower.contains("armv9")
+    {
+        "ARM".to_string()
     } else {
         "unknown".to_string()
     }
@@ -111,6 +141,7 @@ pub fn append_package_power_status(out: &mut String) {
 
 pub fn cpu_status() -> String {
     let mut out = String::new();
+    out.push_str(&format!("Architecture: {}\n", crate::util::host_arch()));
     let model = cpu_model();
     out.push_str(&format!(
         "CPU model: {}\n",
@@ -717,6 +748,9 @@ impl App {
     }
 
     pub fn cpu_pstate_menu(&mut self) -> Result<(), String> {
+        if crate::util::host_arch() != "amd64" {
+            return Err("AMD P-State 模式仅适用于 x86（amd64）AMD CPU；ARM 平台请使用 CPU 工作模式菜单调整 governor/频率".to_string());
+        }
         loop {
             self.header("CPU 电源管理 P-State", "Passive / Guided / Active");
             self.item("1", "AMD 解锁多工作模式（推荐 Guided）", "amd_pstate=guided");
@@ -750,6 +784,7 @@ impl App {
             match vendor.as_str() {
                 "AMD" => self.header("AMD CPU 与功耗", "P-State、EPP/Governor 和频率限制"),
                 "Intel" => self.header("Intel CPU 与功耗", "EPP、Governor 和频率限制"),
+                "ARM" => self.header("ARM CPU 与功耗", "Governor、频率和功耗状态"),
                 _ => self.header("CPU 与功耗", "Governor、频率和功耗状态"),
             }
             self.item("1", "查看 CPU 状态", "型号、驱动、governor、EPP/P-State、频率与封装功耗");
@@ -768,6 +803,10 @@ impl App {
                 self.item("5", "Intel 低功耗", "governor powersave + EPP power");
                 self.item("6", "手动选择 governor", "按当前内核实际暴露项切换");
                 self.item("7", "设置 CPU 主频限制", "设置 scaling_min_freq / scaling_max_freq");
+            } else if vendor == "ARM" {
+                self.item("2", "手动选择 governor", "按当前内核实际暴露项切换");
+                self.item("3", "自动选择推荐 governor", "优先 schedutil");
+                self.item("4", "设置 CPU 主频限制", "设置 scaling_min_freq / scaling_max_freq");
             } else {
                 self.item("2", "手动选择 governor", "按当前内核实际暴露项切换");
                 self.item("3", "自动选择推荐 governor", "优先 schedutil");
@@ -835,6 +874,7 @@ impl App {
                         self.set_cpu_preset("AMD 低功耗", "powersave", "power")?;
                         return Ok(());
                     }
+                    "ARM" => self.message(&format!("未知选项：{}", choice)),
                     _ => {
                         self.cpu_pstate_menu()?;
                         return Ok(());

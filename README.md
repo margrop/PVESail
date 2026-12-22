@@ -9,14 +9,14 @@
 
 [项目官网](https://pvesail.margrop.net/) · [安装统计](https://pvesail-telemetry.margrop.net/) · [使用手册](docs/wiki/Home.md) · [命令速查](docs/wiki/CLI.md) · [备份与恢复](docs/wiki/Recovery.md) · [参与贡献](CONTRIBUTING.md) · [安全报告](SECURITY.md)
 
-**PVESail v0.1.0** 面向 PVE 9.x amd64 宿主机，使用 Rust 开发。当前为早期版本，尚未完成全部硬件场景验证。
+**PVESail v0.1.0** 面向 PVE 9.x amd64 与 arm64 宿主机，使用 Rust 开发。arm64 需 PVE 9.2+，目前主要面向 NVIDIA Grace 等 UEFI ARMv9 平台；Intel 核显直通、SR-IOV 等流程仅支持 amd64。当前为早期版本，尚未完成全部硬件场景验证。
 
 > [!WARNING]
 > 从 PVE Assist 切换前，请先备份节点并核对原工具的界面补丁、直通配置及服务。PVESail 使用独立的命令和状态目录，不会自动接管旧配置。详见[安装与更新](docs/wiki/Installation.md)。
 
 ## 一键安装
 
-在 PVE 9.x amd64 测试节点上，先[审阅脚本](https://pvesail.margrop.net/install.sh)，再以 root 执行。
+在 PVE 9.x（amd64 或 arm64）测试节点上，先[审阅脚本](https://pvesail.margrop.net/install.sh)，再以 root 执行。
 
 ```sh
 curl -qfsS https://pvesail.margrop.net/install.sh -o /root/pvesail-install.sh && bash /root/pvesail-install.sh
@@ -26,7 +26,7 @@ curl -qfsS https://pvesail.margrop.net/install.sh -o /root/pvesail-install.sh &&
 
 ## 从源码构建
 
-在 Linux amd64 构建机上准备稳定版 Rust、Cargo 和系统链接器。进入源码根目录，以普通用户执行以下命令。
+在与目标节点架构兼容的 Linux 构建机上准备稳定版 Rust、Cargo 和系统链接器。进入源码根目录，以普通用户执行以下命令。
 
 ```sh
 cargo test --locked

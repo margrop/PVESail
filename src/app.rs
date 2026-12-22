@@ -152,7 +152,7 @@ impl App {
             self.item(
                 "5",
                 "配置 CPU 电源管理 P-State 状态",
-                "Passive、Guided、Active",
+                "AMD x86：Passive、Guided、Active",
             );
             self.item(
                 "6",
@@ -257,7 +257,10 @@ impl App {
                 }
                 "8" => crate::lxc::lxc_mirror_menu(self)?,
                 "9" => {
-                    let template = self.prompt("模板文件名（留空优先探测 Debian 13 amd64）");
+                    let template = self.prompt(&format!(
+                        "模板文件名（留空优先探测 Debian 13 {}）",
+                        crate::util::host_arch()
+                    ));
                     let storage = self.prompt("存储 ID（默认 local）");
                     let (text, _ok) = crate::lxc::lxc_report(&template, &storage);
                     self.show_text("LXC 下载诊断", &text);
@@ -285,7 +288,7 @@ impl App {
                 }
                 "2" => crate::kernel::backup_menu(self)?,
                 "3" => self.show_text("PVESail 更新说明", &format!(
-                    "本地版本 {}\n项目地址 {}\n请核对源码来源，在 Linux amd64 重新构建并备份后安装。详见 docs/wiki/Installation.md。此菜单不会下载或执行脚本。",
+                    "本地版本 {}\n项目地址 {}\n请核对源码来源，在 Linux amd64/arm64 重新构建并备份后安装。详见 docs/wiki/Installation.md。此菜单不会下载或执行脚本。",
                     VERSION, env!("CARGO_PKG_REPOSITORY")
                 )),
                 "4" => {

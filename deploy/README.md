@@ -13,7 +13,7 @@
 
 ```sh
 set -e
-for file in SHA256SUMS pvesail-linux-amd64 install.sh offline-install.sh pvesail-offline.tar.gz
+for file in SHA256SUMS pvesail-linux-amd64 pvesail-linux-arm64 install.sh offline-install.sh pvesail-offline.tar.gz
 do
   curl -qfsS "https://pvesail.margrop.net/$file" -o "$file"
 done

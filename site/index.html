@@ -14,7 +14,7 @@
 </nav></header>
 <main>
 <section class="hero"><div class="wrap intro">
-<div class="copy"><a class="tag" href="revision.txt"><i></i> v0.1.0　/　PVE 9.x · amd64</a>
+<div class="copy"><a class="tag" href="revision.txt"><i></i> v0.1.0　/　PVE 9.x · amd64 / arm64</a>
 <h1>轻舟驭云<span>，</span><br>化繁为简<span>。</span></h1>
 <p>为 Proxmox VE 9 打造的开源中文管理工具。<br>从查看节点状态到配置设备直通，一个终端就够了。</p>
 <div class="actions"><a class="primary" href="#install">一键安装 <b>↓</b></a><a class="manual" href="https://github.com/margrop/PVESail/blob/main/docs/wiki/Home.md">阅读手册 ↗</a></div>
@@ -23,7 +23,7 @@
 </div></section>
 <section class="wrap install" id="install">
 <div class="row"><h2>安装轻舟</h2><div class="tabs"><button aria-pressed="true" data-kind="online">在线安装</button><button aria-pressed="false" data-kind="offline">离线安装</button></div></div>
-<p id="hint">在 PVE 9.x AMD64 节点上以 root 运行。已有程序会先备份，安装后输入 pvesail 打开菜单。</p>
+<p id="hint">在 PVE 9.x（amd64 或 arm64）节点上以 root 运行。已有程序会先备份，安装后输入 pvesail 打开菜单。</p>
 <div class="command"><span>$</span><code id="cmd">curl -qfsS https://pvesail.margrop.net/install.sh -o /root/pvesail-install.sh &amp;&amp; bash /root/pvesail-install.sh</code><button id="copy" aria-live="polite">复制命令</button></div>
 <div class="row sub"><div><a href="install.sh">查看脚本 ↗</a>　<a href="SHA256SUMS">SHA-256</a>　<a href="pvesail-offline.tar.gz" download>下载离线包 ↓</a></div>
 <label><input type="checkbox" id="report" autocomplete="off"> 自愿上报本次安装结果</label></div>
@@ -33,13 +33,13 @@
 <article><em>01</em><h3>节点诊断</h3><p>检查 CPU 调频状态、概要补丁、镜像连通性和 LXC 模板下载。先定位问题，再选择操作。</p><code>pvesail --diagnose-cpu</code></article>
 <article><em>02</em><h3>概要增强</h3><p>在节点概要查看温度、风扇、磁盘和 UPS 数据。按硬件能力选择字段和布局。</p><code>菜单 3 → 7</code></article>
 <article><em>03</em><h3>处理器调频</h3><p>按平台选择 P-State、governor 与 EPP，配置开机应用并复查当前策略。</p><code>菜单 5 / 6</code></article>
-<article><em>04</em><h3>设备直通</h3><p>分步配置 IOMMU、Intel 整卡 VFIO 或 SR-IOV。操作前准备带外控制台，避免失去管理连接。</p><code>菜单 4 → 1</code></article>
+<article><em>04</em><h3>设备直通</h3><p>分步配置 IOMMU，以及 x86 平台的 Intel 整卡 VFIO 或 SR-IOV。操作前准备带外控制台，避免失去管理连接。</p><code>菜单 4 → 1</code></article>
 <article><em>05</em><h3>软件源与模板</h3><p>单独检查 LXC 模板镜像与存储容量。只需排查下载时，无需执行整机升级。</p><code>pvesail --diagnose-lxc</code></article>
 <article><em>06</em><h3>备份与恢复</h3><p>按类型查看和恢复工具创建的配置备份。卸载前先预览计划，核对保留项与冲突。</p><code>pvesail --uninstall-preview</code></article>
 </div></section>
 <section class="wrap block faq" id="faq"><div><small>02　/　FAQ</small><h2>常见问题</h2><a href="https://github.com/margrop/PVESail/issues">提交问题 ↗</a></div>
 <div>
-<details open><summary>支持哪些系统？可以在虚拟机里运行吗？</summary><p>面向 Proxmox VE 9.x 的 amd64 宿主机。请在节点上操作，不要在普通 Debian 来宾或 LXC 内安装。硬件兼容性仍需逐项验证。</p></details>
+<details open><summary>支持哪些系统？可以在虚拟机里运行吗？</summary><p>面向 Proxmox VE 9.x 的 amd64 与 arm64 宿主机（arm64 需 PVE 9.2+，目前主要面向 NVIDIA Grace 等 UEFI ARMv9 平台）。请在节点上操作，不要在普通 Debian 来宾或 LXC 内安装。Intel 核显直通、SR-IOV 等流程仅支持 amd64；硬件兼容性仍需逐项验证。</p></details>
 <details><summary>安装后会自动修改软件源吗？</summary><p>安装脚本只校验、备份和安装程序。运行 pvesail 打开菜单时，可能修复 Deb822 软件源并初始化状态目录。仅读取状态可以使用 pvesail --diagnose-overview。菜单 1 包含系统升级。</p></details>
 <details><summary>如何从 PVE Assist 切换？</summary><p>先备份节点，用原工具恢复旧界面并核对启动参数、直通配置和服务。轻舟使用 /var/lib/pvesail，不自动迁移旧状态。<a href="https://github.com/margrop/PVESail/blob/main/docs/wiki/Installation.md">查看迁移说明</a></p></details>
 <details><summary>如何更新、回退或卸载？</summary><p>再次执行安装命令即可更新。原程序保存在 /usr/local/pvesail-previous-*。先运行 pvesail --uninstall-preview，再通过 SSH 或本地控制台执行 pvesail --uninstall。卸载无法撤销系统升级或恢复已删除的卷。<a href="https://github.com/margrop/PVESail/blob/main/docs/wiki/Recovery.md">恢复手册</a></p></details>

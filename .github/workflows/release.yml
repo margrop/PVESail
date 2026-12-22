@@ -34,27 +34,37 @@ jobs:
           [[ $lock_version == "$cargo_version" ]] || { echo "::error::Cargo.lock 版本 $lock_version 与 Cargo.toml 版本 $cargo_version 不一致"; exit 1; }
           grep -qx "version='$TAG'" install.sh || { echo "::error::install.sh 版本与 $TAG 不一致"; exit 1; }
           grep -qx "version=$TAG" site/install.sh || { echo "::error::site/install.sh 版本与 $TAG 不一致"; exit 1; }
-      - name: Build and package Linux amd64
+      - name: Build and package Linux amd64 and arm64
         run: |
           set -eu
           cargo test --locked
-          rustup target add x86_64-unknown-linux-musl
+          rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo build --locked --release --target x86_64-unknown-linux-musl
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo build --locked --release --target aarch64-unknown-linux-musl
           mkdir -p dist
           cp target/x86_64-unknown-linux-musl/release/pvesail dist/pvesail-linux-amd64
+          cp target/aarch64-unknown-linux-musl/release/pvesail dist/pvesail-linux-arm64
           test "$(dist/pvesail-linux-amd64 --version)" = "PVESail $TAG"
           dist/pvesail-linux-amd64 --help
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-user
+          qemu_aarch64=$(command -v qemu-aarch64 || command -v qemu-aarch64-static)
+          test "$("$qemu_aarch64" dist/pvesail-linux-arm64 --version)" = "PVESail $TAG"
+          "$qemu_aarch64" dist/pvesail-linux-arm64 --help
           bash -n install.sh
           bash -n site/install.sh
           cp install.sh dist/offline-install.sh
           cp site/install.sh dist/install.sh
           cd dist
-          sha256sum pvesail-linux-amd64 > SHA256SUMS
-          sed -i "s/^digest=.*/digest=$(cut -d' ' -f1 SHA256SUMS)/" install.sh
+          sha256sum pvesail-linux-amd64 pvesail-linux-arm64 > SHA256SUMS
+          digest_amd64=$(awk '$2 == "pvesail-linux-amd64" {print $1}' SHA256SUMS)
+          digest_arm64=$(awk '$2 == "pvesail-linux-arm64" {print $1}' SHA256SUMS)
+          sed -i "s/^digest_amd64=.*/digest_amd64=$digest_amd64/" install.sh
+          sed -i "s/^digest_arm64=.*/digest_arm64=$digest_arm64/" install.sh
           sha256sum install.sh offline-install.sh >> SHA256SUMS
           sha256sum -c SHA256SUMS
-          sha256sum pvesail-linux-amd64 > offline-checksums
-          tar -czf pvesail-offline.tar.gz --transform=s/offline-install.sh/install.sh/ --transform=s/offline-checksums/SHA256SUMS/ pvesail-linux-amd64 offline-install.sh offline-checksums
+          sha256sum pvesail-linux-amd64 pvesail-linux-arm64 > offline-checksums
+          tar -czf pvesail-offline.tar.gz --transform=s/offline-install.sh/install.sh/ --transform=s/offline-checksums/SHA256SUMS/ pvesail-linux-amd64 pvesail-linux-arm64 offline-install.sh offline-checksums
           rm offline-checksums
           sha256sum pvesail-offline.tar.gz >> SHA256SUMS
           echo "$GITHUB_SHA" > revision.txt
@@ -64,7 +74,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          assets=(dist/pvesail-linux-amd64 dist/install.sh dist/offline-install.sh dist/pvesail-offline.tar.gz dist/SHA256SUMS dist/revision.txt)
+          assets=(dist/pvesail-linux-amd64 dist/pvesail-linux-arm64 dist/install.sh dist/offline-install.sh dist/pvesail-offline.tar.gz dist/SHA256SUMS dist/revision.txt)
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${assets[@]}" --clobber
           else
