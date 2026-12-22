@@ -3,7 +3,7 @@ name = "pvesail"
 version = "0.1.0"
 edition = "2021"
 description = "PVESail: Rust CLI for Proxmox VE 9 node diagnostics and management"
-license = "MIT"
+license = "GPL-2.0-or-later"
 repository = "https://github.com/margrop/PVESail"
 
 [[bin]]

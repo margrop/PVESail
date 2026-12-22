@@ -3,7 +3,7 @@
 ## 首次公开前
 
 - [ ] 确认 GitHub 所有者与仓库名。校对 Cargo.toml 中的 repository、README 标题和 LICENSE 署名。核对 margrop/PVESail、pvesail 与发布标签。
-- [ ] 完成[第三方材料审查](../THIRD_PARTY.md)，尤其是 ROM、Windows 工具、安装脚本和模板。无法确认授权的文件不得进入公开提交或构建产物。移除附件时同步修改 src/assets.rs 并重测。
+- [ ] 完成[第三方材料审查](../THIRD_PARTY.md)，尤其是 Windows 工具、安装脚本和模板。无法确认授权的文件不得进入公开提交或构建产物。移除附件时同步修改 src/assets.rs 并重测。AMD ROM 已不再内嵌；如重新引入须先确认再分发授权。
 - [ ] 验证 install.sh 本地安装和离线校验，确认更新说明指向当前仓库，并核对外部网络请求。
 - [ ] 用 `git status --short --ignored`、`git diff --cached --stat` 和 `git diff --cached` 检查待提交内容。检查历史和发布包，排除 analysis、artifacts、target、私人配置、凭证和未授权文件。忽略规则无法清除已提交的内容。
 - [ ] 从干净检出在 Linux amd64 运行[构建与测试](../CONTRIBUTING.md)。在可恢复的 PVE 9.x 测试节点验证诊断、菜单启动、备份恢复、升级和卸载，记录实际测试范围。

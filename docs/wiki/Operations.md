@@ -24,7 +24,7 @@
 - **5** 调整 P-State 驱动模式，**6** 选择 governor 和 EPP。变更前后分别运行 `pvesail --diagnose-cpu`。若设置开机应用，重启后检查 `systemctl status pvesail-cpu-settings.service`。
 - **4 → 1** 配置 IOMMU 和核显模式。整卡 VFIO 可能使宿主机显示、转码失效。SR-IOV 需显式选择并核对内核、驱动与硬件支持。重启后用 `lspci -nnk` 确认设备地址与实际驱动，再进入 **4 → 4** 分配设备。
 - **4 → 5** 编辑 VM 的 raw args，**4 → 6** 管理群晖虚拟 USB 引导。先保存原 VM 配置。通过 `qm showcmd` 只能确认命令能生成，还要验证来宾启动与关机。
-- **4 → 7** 的 AMD GPU 重置 hook 尚未完成真实硬件验证，可能导致主机卡死。**4 → 8** 导出内置附件与清单，导出不会自动安装驱动。
+- **4 → 7** 的 AMD GPU 重置 hook 尚未完成真实硬件验证，可能导致主机卡死。**4 → 8** 导出内置附件与清单，导出不会自动安装驱动。项目不内嵌 AMD GOP vBIOS ROM；需要时自行准备与平台匹配的可信 ROM，参考来源见仓库根目录的 `THIRD_PARTY.md`。
 
 ## 启动、网络与存储
 

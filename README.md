@@ -63,4 +63,4 @@ sha256sum ./pvesail
 
 本项目与 Proxmox Server Solutions GmbH、原 PVE Assist 作者均无隶属关系。原工具 PVE Assist v1.2.66 为闭源 Go 程序，本实现基于对公开分发的二进制和安装脚本的逆向分析整理。兼容性以实际测试为准。
 
-本项目原创代码采用 [MIT 许可](LICENSE)。构建会嵌入第三方驱动源码、固件和 Windows 工具，第三方材料适用各自的条款。再分发前请阅读[第三方材料说明](THIRD_PARTY.md)与[发布清单](docs/RELEASE.md)。
+本项目原创代码采用 [GPL-2.0-or-later 许可](LICENSE)（GNU General Public License v2 或更高版本）。构建会嵌入第三方驱动源码和 Windows 工具，第三方材料适用各自的条款：it87 与 nct6687d 为 GPL-2.0-or-later，it5571 为 GPL-2.0-only，RadeonResetBugFixService 为 Apache-2.0。项目不再内嵌 AMD GOP vBIOS ROM，用户需按 CPU/GPU 代号自行获取并校验匹配的 ROM；参考来源与许可说明见[第三方材料说明](THIRD_PARTY.md)，再分发前另请阅读[发布清单](docs/RELEASE.md)。
