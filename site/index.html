@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PVESail 轻舟 · Proxmox VE 9 中文管理工具</title>
+<meta name="description" content="用轻舟管理 Proxmox VE 9 节点。开源的 Rust 中文命令行工具，支持概要增强、节点诊断、CPU 调频与设备直通。提供在线安装、离线包和恢复手册。">
+<link rel="icon" href="logo.svg"><link rel="stylesheet" href="style.css"><script defer src="app.js"></script>
+</head>
+<body>
+<header><nav class="wrap">
+<a class="brand" href="./"><img src="logo.svg" width="38" height="38" alt="">PVESail <span>轻舟</span></a>
+<div class="links"><a href="#features">功能</a><a href="#install">安装</a><a href="#faq">常见问题</a><a href="https://github.com/margrop/PVESail/blob/main/docs/wiki/Home.md">手册 ↗</a></div>
+<a class="git" href="https://github.com/margrop/PVESail"><svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a12 12 0 0 0-3.79 23.39c.6.11.82-.26.82-.58v-2.24c-3.34.73-4.04-1.42-4.04-1.42-.55-1.39-1.34-1.76-1.34-1.76-1.09-.74.08-.73.08-.73 1.2.08 1.84 1.24 1.84 1.24 1.07 1.84 2.81 1.31 3.5 1 .11-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.12-.3-.54-1.52.12-3.18 0 0 1.01-.32 3.3 1.23a11.4 11.4 0 0 1 6 0c2.3-1.55 3.3-1.23 3.3-1.23.66 1.66.24 2.88.12 3.18.77.84 1.24 1.91 1.24 3.22 0 4.61-2.81 5.62-5.48 5.92.43.37.81 1.1.81 2.23v3.3c0 .32.22.7.83.58A12 12 0 0 0 12 .5"/></svg>GitHub</a>
+</nav></header>
+<main>
+<section class="hero"><div class="wrap intro">
+<div class="copy"><a class="tag" href="revision.txt"><i></i> v0.1.0　/　PVE 9.x · amd64</a>
+<h1>轻舟驭云<span>，</span><br>化繁为简<span>。</span></h1>
+<p>为 Proxmox VE 9 打造的开源中文管理工具。<br>从查看节点状态到配置设备直通，一个终端就够了。</p>
+<div class="actions"><a class="primary" href="#install">一键安装 <b>↓</b></a><a class="manual" href="https://github.com/margrop/PVESail/blob/main/docs/wiki/Home.md">阅读手册 ↗</a></div>
+</div>
+<img class="sea" src="sailing.svg" alt="橙帆轻舟驶过远山与蓝色海面">
+</div></section>
+<section class="wrap install" id="install">
+<div class="row"><h2>安装轻舟</h2><div class="tabs"><button aria-pressed="true" data-kind="online">在线安装</button><button aria-pressed="false" data-kind="offline">离线安装</button></div></div>
+<p id="hint">在 PVE 9.x AMD64 节点上以 root 运行。已有程序会先备份，安装后输入 pvesail 打开菜单。</p>
+<div class="command"><span>$</span><code id="cmd">curl -qfsS https://pvesail.margrop.net/install.sh -o /root/pvesail-install.sh &amp;&amp; bash /root/pvesail-install.sh</code><button id="copy" aria-live="polite">复制命令</button></div>
+<div class="row sub"><div><a href="install.sh">查看脚本 ↗</a>　<a href="SHA256SUMS">SHA-256</a>　<a href="pvesail-offline.tar.gz" download>下载离线包 ↓</a></div>
+<label><input type="checkbox" id="report" autocomplete="off"> 自愿上报本次安装结果</label></div>
+</section>
+<section class="wrap block" id="features"><small>01　/　功能</small><h2>从日常巡检到硬件配置</h2>
+<div class="grid">
+<article><em>01</em><h3>节点诊断</h3><p>检查 CPU 调频状态、概要补丁、镜像连通性和 LXC 模板下载。先定位问题，再选择操作。</p><code>pvesail --diagnose-cpu</code></article>
+<article><em>02</em><h3>概要增强</h3><p>在节点概要查看温度、风扇、磁盘和 UPS 数据。按硬件能力选择字段和布局。</p><code>菜单 3 → 7</code></article>
+<article><em>03</em><h3>处理器调频</h3><p>按平台选择 P-State、governor 与 EPP，配置开机应用并复查当前策略。</p><code>菜单 5 / 6</code></article>
+<article><em>04</em><h3>设备直通</h3><p>分步配置 IOMMU、Intel 整卡 VFIO 或 SR-IOV。操作前准备带外控制台，避免失去管理连接。</p><code>菜单 4 → 1</code></article>
+<article><em>05</em><h3>软件源与模板</h3><p>单独检查 LXC 模板镜像与存储容量。只需排查下载时，无需执行整机升级。</p><code>pvesail --diagnose-lxc</code></article>
+<article><em>06</em><h3>备份与恢复</h3><p>按类型查看和恢复工具创建的配置备份。卸载前先预览计划，核对保留项与冲突。</p><code>pvesail --uninstall-preview</code></article>
+</div></section>
+<section class="wrap block faq" id="faq"><div><small>02　/　FAQ</small><h2>常见问题</h2><a href="https://github.com/margrop/PVESail/issues">提交问题 ↗</a></div>
+<div>
+<details open><summary>支持哪些系统？可以在虚拟机里运行吗？</summary><p>面向 Proxmox VE 9.x 的 amd64 宿主机。请在节点上操作，不要在普通 Debian 来宾或 LXC 内安装。硬件兼容性仍需逐项验证。</p></details>
+<details><summary>安装后会自动修改软件源吗？</summary><p>安装脚本只校验、备份和安装程序。运行 pvesail 打开菜单时，可能修复 Deb822 软件源并初始化状态目录。仅读取状态可以使用 pvesail --diagnose-overview。菜单 1 包含系统升级。</p></details>
+<details><summary>如何从 PVE Assist 切换？</summary><p>先备份节点，用原工具恢复旧界面并核对启动参数、直通配置和服务。轻舟使用 /var/lib/pvesail，不自动迁移旧状态。<a href="https://github.com/margrop/PVESail/blob/main/docs/wiki/Installation.md">查看迁移说明</a></p></details>
+<details><summary>如何更新、回退或卸载？</summary><p>再次执行安装命令即可更新。原程序保存在 /usr/local/pvesail-previous-*。先运行 pvesail --uninstall-preview，再通过 SSH 或本地控制台执行 pvesail --uninstall。卸载无法撤销系统升级或恢复已删除的卷。<a href="https://github.com/margrop/PVESail/blob/main/docs/wiki/Recovery.md">恢复手册</a></p></details>
+<details><summary>高风险操作前需要准备什么？</summary><p>准备可用的本地或带外控制台，独立备份虚拟机、容器和节点配置。直通可能导致本机无显示，菜单 8 会删除存储薄池，菜单 11 会自动确认多项变更。</p></details>
+<details id="privacy"><summary>匿名统计会收集什么？</summary><p>默认关闭。勾选后，在线安装命令会附加 --report，只发送本次安装、覆盖安装或失败事件及版本号。服务按 UTC 日期汇总计数，不写入 IP、设备标识、主机名或硬件配置。网络服务商仍会处理连接信息。取消勾选或移除参数即可关闭。离线安装不发送事件。</p></details>
+</div></section>
+</main>
+<footer><div class="wrap row"><span>PVESail · 轻舟　/　独立社区项目，与 Proxmox 官方无隶属关系。</span><a href="https://github.com/margrop/PVESail/blob/main/LICENSE">MIT License ↗</a></div></footer>
+</body></html>

@@ -1,0 +1,51 @@
+name: Linux build and Pages
+on:
+  push:
+    branches: [main]
+    paths: ['site/**', 'src/**', 'tests/**', 'assets/**', 'Cargo.*', 'install.sh', '.github/workflows/pages.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pvesail-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -eu
+          cargo test --locked
+          rustup target add x86_64-unknown-linux-musl
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo build --locked --release --target x86_64-unknown-linux-musl
+          cp target/x86_64-unknown-linux-musl/release/pvesail site/pvesail-linux-amd64
+          test "$(site/pvesail-linux-amd64 --version)" = 'PVESail v0.1.0'
+          site/pvesail-linux-amd64 --help
+          bash -n site/install.sh
+          cp install.sh site/offline-install.sh
+          cd site
+          sha256sum pvesail-linux-amd64 > SHA256SUMS
+          sed -i "s/^digest=.*/digest=$(cut -d' ' -f1 SHA256SUMS)/" install.sh
+          sha256sum install.sh offline-install.sh >> SHA256SUMS
+          sha256sum -c SHA256SUMS
+          sha256sum pvesail-linux-amd64 > offline-checksums
+          tar -czf pvesail-offline.tar.gz --transform=s/offline-install.sh/install.sh/ --transform=s/offline-checksums/SHA256SUMS/ pvesail-linux-amd64 offline-install.sh offline-checksums
+          rm offline-checksums
+          sha256sum pvesail-offline.tar.gz >> SHA256SUMS
+          echo "$GITHUB_SHA" > revision.txt
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
