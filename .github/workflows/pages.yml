@@ -34,10 +34,6 @@ jobs:
           cp install.sh site/offline-install.sh
           cd site
           sha256sum pvesail-linux-amd64 pvesail-linux-arm64 > SHA256SUMS
-          digest_amd64=$(awk '$2 == "pvesail-linux-amd64" {print $1}' SHA256SUMS)
-          digest_arm64=$(awk '$2 == "pvesail-linux-arm64" {print $1}' SHA256SUMS)
-          sed -i "s/^digest_amd64=.*/digest_amd64=$digest_amd64/" install.sh
-          sed -i "s/^digest_arm64=.*/digest_arm64=$digest_arm64/" install.sh
           sha256sum install.sh offline-install.sh >> SHA256SUMS
           sha256sum -c SHA256SUMS
           sha256sum pvesail-linux-amd64 pvesail-linux-arm64 > offline-checksums

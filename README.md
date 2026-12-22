@@ -22,7 +22,7 @@
 curl -qfsS https://pvesail.margrop.net/install.sh -o /root/pvesail-install.sh && bash /root/pvesail-install.sh
 ```
 
-安装器校验程序 SHA-256 和版本，已有程序会先备份。运行 `pvesail --help` 查看命令。匿名统计默认关闭，只有给官网安装脚本显式添加 `--report` 才会上报本次结果。详见[统计与隐私](telemetry/README.md)。
+安装器自动下载最新正式版本 tar.gz 压缩包，校验压缩包与程序 SHA-256 和版本，已有程序会先备份。运行 `pvesail --help` 查看命令。匿名统计默认关闭，只有给官网安装脚本显式添加 `--report` 才会上报本次结果。详见[统计与隐私](telemetry/README.md)。
 
 ## 从源码构建
 
