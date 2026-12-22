@@ -9,7 +9,7 @@
 <body>
 <header><nav class="wrap">
 <a class="brand" href="./"><img src="logo.svg" width="38" height="38" alt="">PVESail <span>轻舟</span></a>
-<div class="links"><a href="#features">功能</a><a href="#install">安装</a><a href="#faq">常见问题</a><a href="https://github.com/margrop/PVESail/blob/main/docs/wiki/Home.md">手册 ↗</a></div>
+<div class="links"><a href="#features">功能</a><a href="#install">安装</a><a href="#faq">常见问题</a><a href="https://pvesail-telemetry.margrop.net/">安装统计 ↗</a><a href="https://github.com/margrop/PVESail/blob/main/docs/wiki/Home.md">手册 ↗</a></div>
 <a class="git" href="https://github.com/margrop/PVESail"><svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a12 12 0 0 0-3.79 23.39c.6.11.82-.26.82-.58v-2.24c-3.34.73-4.04-1.42-4.04-1.42-.55-1.39-1.34-1.76-1.34-1.76-1.09-.74.08-.73.08-.73 1.2.08 1.84 1.24 1.84 1.24 1.07 1.84 2.81 1.31 3.5 1 .11-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.12-.3-.54-1.52.12-3.18 0 0 1.01-.32 3.3 1.23a11.4 11.4 0 0 1 6 0c2.3-1.55 3.3-1.23 3.3-1.23.66 1.66.24 2.88.12 3.18.77.84 1.24 1.91 1.24 3.22 0 4.61-2.81 5.62-5.48 5.92.43.37.81 1.1.81 2.23v3.3c0 .32.22.7.83.58A12 12 0 0 0 12 .5"/></svg>GitHub</a>
 </nav></header>
 <main>
@@ -44,8 +44,8 @@
 <details><summary>如何从 PVE Assist 切换？</summary><p>先备份节点，用原工具恢复旧界面并核对启动参数、直通配置和服务。轻舟使用 /var/lib/pvesail，不自动迁移旧状态。<a href="https://github.com/margrop/PVESail/blob/main/docs/wiki/Installation.md">查看迁移说明</a></p></details>
 <details><summary>如何更新、回退或卸载？</summary><p>再次执行安装命令即可更新。原程序保存在 /usr/local/pvesail-previous-*。先运行 pvesail --uninstall-preview，再通过 SSH 或本地控制台执行 pvesail --uninstall。卸载无法撤销系统升级或恢复已删除的卷。<a href="https://github.com/margrop/PVESail/blob/main/docs/wiki/Recovery.md">恢复手册</a></p></details>
 <details><summary>高风险操作前需要准备什么？</summary><p>准备可用的本地或带外控制台，独立备份虚拟机、容器和节点配置。直通可能导致本机无显示，菜单 8 会删除存储薄池，菜单 11 会自动确认多项变更。</p></details>
-<details id="privacy"><summary>匿名统计会收集什么？</summary><p>默认关闭。勾选后，在线安装命令会附加 --report，只发送本次安装、覆盖安装或失败事件及版本号。服务按 UTC 日期汇总计数，不写入 IP、设备标识、主机名或硬件配置。网络服务商仍会处理连接信息。取消勾选或移除参数即可关闭。离线安装不发送事件。</p></details>
+<details id="privacy"><summary>匿名统计会收集什么？</summary><p>默认关闭。勾选后，在线安装命令会附加 --report，只发送本次安装、覆盖安装或失败事件及版本号。服务按 UTC 日期汇总计数，不写入 IP、设备标识、主机名或硬件配置。网络服务商仍会处理连接信息。取消勾选或移除参数即可关闭。离线安装不发送事件。<a href="https://pvesail-telemetry.margrop.net/">查看近 30 天统计</a>。</p></details>
 </div></section>
 </main>
-<footer><div class="wrap row"><span>PVESail · 轻舟　/　独立社区项目，与 Proxmox 官方无隶属关系。</span><a href="https://github.com/margrop/PVESail/blob/main/LICENSE">MIT License ↗</a></div></footer>
+<footer><div class="wrap row"><span>PVESail · 轻舟　/　独立社区项目，与 Proxmox 官方无隶属关系。</span><a href="https://pvesail-telemetry.margrop.net/">安装统计 ↗</a><a href="https://github.com/margrop/PVESail/blob/main/LICENSE">MIT License ↗</a></div></footer>
 </body></html>

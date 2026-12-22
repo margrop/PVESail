@@ -29,5 +29,6 @@ copy.onclick = async () => {
   }
   setTimeout(() => copy.textContent = '复制命令', 2300);
 };
+if (location.hash === '#privacy') $('#privacy').open = true;
 report.checked = false;
 render();

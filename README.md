@@ -7,14 +7,24 @@
 
 用中文交互菜单管理 Proxmox VE 9.x 节点。可以先用命令行排查 CPU、概要页和 LXC 模板下载问题，再按需配置软件源、硬件监控、核显直通或系统服务。
 
-[使用手册](docs/wiki/Home.md) · [命令速查](docs/wiki/CLI.md) · [备份与恢复](docs/wiki/Recovery.md) · [参与贡献](CONTRIBUTING.md) · [安全报告](SECURITY.md)
+[项目官网](https://pvesail.margrop.net/) · [安装统计](https://pvesail-telemetry.margrop.net/) · [使用手册](docs/wiki/Home.md) · [命令速查](docs/wiki/CLI.md) · [备份与恢复](docs/wiki/Recovery.md) · [参与贡献](CONTRIBUTING.md) · [安全报告](SECURITY.md)
 
-**PVESail v0.1.0** 面向 PVE 9.x amd64 宿主机，使用 Rust 开发。当前处于开源准备阶段，尚未完成全部硬件场景验证。
+**PVESail v0.1.0** 面向 PVE 9.x amd64 宿主机，使用 Rust 开发。当前为早期版本，尚未完成全部硬件场景验证。
 
 > [!WARNING]
 > 从 PVE Assist 切换前，请先备份节点并核对原工具的界面补丁、直通配置及服务。PVESail 使用独立的命令和状态目录，不会自动接管旧配置。详见[安装与更新](docs/wiki/Installation.md)。
 
-## 快速开始
+## 一键安装
+
+在 PVE 9.x amd64 测试节点上，先[审阅脚本](https://pvesail.margrop.net/install.sh)，再以 root 执行。
+
+```sh
+curl -qfsS https://pvesail.margrop.net/install.sh -o /root/pvesail-install.sh && bash /root/pvesail-install.sh
+```
+
+安装器校验程序 SHA-256 和版本，已有程序会先备份。运行 `pvesail --help` 查看命令。匿名统计默认关闭，只有给官网安装脚本显式添加 `--report` 才会上报本次结果。详见[统计与隐私](telemetry/README.md)。
+
+## 从源码构建
 
 在 Linux amd64 构建机上准备稳定版 Rust、Cargo 和系统链接器。进入源码根目录，以普通用户执行以下命令。
 
@@ -53,4 +63,4 @@ sha256sum ./pvesail
 
 本项目与 Proxmox Server Solutions GmbH、原 PVE Assist 作者均无隶属关系。原工具 PVE Assist v1.2.66 为闭源 Go 程序，本实现基于对公开分发的二进制和安装脚本的逆向分析整理。兼容性以实际测试为准。
 
-本项目原创代码采用 [MIT 许可](LICENSE)。构建会嵌入第三方驱动源码、固件和 Windows 工具，部分再分发权限尚待核实。公开源码或分发可执行文件前请阅读[第三方材料说明](THIRD_PARTY.md)与[发布清单](docs/RELEASE.md)。
+本项目原创代码采用 [MIT 许可](LICENSE)。构建会嵌入第三方驱动源码、固件和 Windows 工具，第三方材料适用各自的条款。再分发前请阅读[第三方材料说明](THIRD_PARTY.md)与[发布清单](docs/RELEASE.md)。

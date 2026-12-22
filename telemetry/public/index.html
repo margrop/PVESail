@@ -1,0 +1,35 @@
+<!doctype html><html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>安装统计 · PVESail 轻舟</title><link rel="icon" href="/logo.svg">
+<style>
+*{box-sizing:border-box}body{background:#f3f7fa;color:#122f49;margin:0;font:16px/1.7 system-ui,sans-serif}main{width:min(1000px,92%);margin:auto;padding:32px 0}header,header a,.counts,.row{display:flex;align-items:center;justify-content:space-between;gap:14px}header a{font-weight:bold;color:inherit;text-decoration:none}h1{font-size:clamp(28px,5vw,44px);margin:50px 0 6px}p,small{color:#51687a}.counts{margin:26px 0;flex-wrap:wrap}.counts div,section{border:1px solid #dae4ed;background:white;padding:22px;border-radius:16px}.counts div{flex:1;min-width:126px}strong{font:700 34px monospace;display:block;margin-top:12px}h2{margin:0;font-size:20px}#chart{display:flex;align-items:end;gap:1%;height:180px;margin:24px 0 8px;background:repeating-linear-gradient(#eef2f6 0 1px,transparent 1px 25%);border-bottom:2px solid #dde6ee}#chart div{flex:1;display:flex;flex-direction:column-reverse;height:100%;justify-content:flex-start}i{display:inline-block;width:10px;height:10px;margin-right:5px;border-radius:2px}#chart i{width:100%;margin:0}.install{background:#176c97}.update{background:#25ab98}.failure{background:#ff782d}summary{cursor:pointer;font-weight:600}table{width:100%;text-align:right;font-size:14px}td,th{padding:6px;border-bottom:1px solid #dde6ee}td:first-child,th:first-child{text-align:left}details{margin:24px 0}a{color:#176c97}@media(max-width:600px){section,.counts div{padding:14px}.counts{gap:8px}header a{font-size:14px}.row{flex-wrap:wrap}}
+</style></head>
+<body><main><header><a href="https://pvesail.margrop.net"><img width="38" src="/logo.svg" alt="">PVESail · 轻舟</a><a href="/api/events">汇总 JSON ↗</a></header>
+<h1>安装统计</h1><small id="status">正在读取近 30 天的匿名汇总…</small>
+<div class="counts"><div><i class="install"></i>新安装<strong>—</strong></div><div><i class="update"></i>覆盖安装<strong>—</strong></div><div><i class="failure"></i>失败<strong>—</strong></div><div>成功率<strong>—</strong></div></div>
+<section><div class="row"><h2>每日上报次数</h2><small id="peak"></small></div>
+<div id="chart" aria-hidden="true"></div><div class="row" id="labels"></div>
+<details><summary>查看每日明细</summary><table><thead><tr><th>日期</th><th>新安装</th><th>覆盖安装</th><th>失败</th></tr></thead><tbody></tbody></table></details></section>
+<p>仅统计选择了 <code>--report</code> 的在线安装。以目标路径是否已有程序区分新安装和覆盖安装。成功率为两者之和除以所有收到的事件。前置检查失败、网络中断或上报失败可能不计入。</p>
+<p>应用只记录 UTC 日期和分类计数，版本固定为 v0.1.0。数据来自自愿上报，可能重复或被模拟，不代表独立设备数。平台处理请求时可能接触 IP 等连接信息。<a href="https://pvesail.margrop.net/#privacy">隐私说明</a></p>
+</main><script>
+const $=s=>document.querySelector(s);
+fetch('/api/events').then(r=>{if(!r.ok)throw Error();return r.json()}).then(({days,totals,version})=>{
+ const {install,update,failure}=totals,n=install+update+failure;
+ $('#status').textContent=version+'　·　近 30 天　·　UTC　·　共 '+n+' 次上报';
+ const values=[install,update,failure,n?((install+update)/n*100).toFixed(1)+'%':'—'];
+ document.querySelectorAll('strong').forEach((s,i)=>s.textContent=values[i]);
+ const peak=Math.max(...days.map(d=>d.install+d.update+d.failure));
+ $('#peak').textContent=peak?'单日最高 '+peak+' 次':'暂无上报';
+ for(const d of days){
+   const bar=document.createElement('div');bar.title=d.date+'　新安装 '+d.install+'　覆盖 '+d.update+'　失败 '+d.failure;
+   for(const key of ['install','update','failure']){
+     const segment=document.createElement('i');segment.className=key;segment.style.height=(100*d[key]/(peak||1))+'%';bar.append(segment);
+   }
+   $('#chart').append(bar);
+   const tr=$('tbody').insertRow(0);
+   for(const value of [d.date,d.install,d.update,d.failure])tr.insertCell().textContent=value;
+ }
+ for(const i of [0,9,19,29]){const label=document.createElement('small');label.textContent=days[i].date.slice(5);$('#labels').append(label)}
+}).catch(()=>$('#status').textContent='暂时无法获取统计，请稍后重试。');
+</script></body></html>
