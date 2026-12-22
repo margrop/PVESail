@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">PVESail · 轻舟</title>
+  <defs>
+    <linearGradient id="sea" x2=".6" y2="1">
+      <stop stop-color="#17365A"/>
+      <stop offset="1" stop-color="#081729"/>
+    </linearGradient>
+    <linearGradient id="sun" x1=".3" y1="0" x2=".7" y2="1">
+      <stop stop-color="#FFBD45"/>
+      <stop offset="1" stop-color="#FF641F"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#sea)"/>
+  <path fill="url(#sun)" d="M47 173Q113 106 137 33Q157 90 132 162Z"/>
+  <path fill="#FF7932" d="M47 173Q107 141 145 83Q145 120 132 162Z"/>
+  <path fill="#FFF4DF" d="M147 160Q165 111 155 73Q187 105 204 153Z"/>
+  <path fill="#F5FBFF" d="M31 186L226 164L194 196Q189 201 181 202L86 213Q78 214 71 210Z"/>
+  <g fill="#112945" transform="rotate(-6.5 128 190)">
+    <circle cx="137" cy="189" r="6"/>
+    <circle cx="157" cy="189" r="6"/>
+    <circle cx="177" cy="189" r="6"/>
+  </g>
+</svg>

@@ -1,0 +1,18 @@
+[package]
+name = "pvesail"
+version = "0.1.0"
+edition = "2021"
+description = "PVESail: Rust CLI for Proxmox VE 9 node diagnostics and management"
+license = "MIT"
+repository = "https://github.com/margrop/PVESail"
+
+[[bin]]
+name = "pvesail"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = "1"
+sha2 = "0.10"
+chrono = "0.4"

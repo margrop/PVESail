@@ -1,0 +1,666 @@
+
+        // PVESAIL_BEGIN_OVERVIEW
+        // PVESAIL_OVERVIEW_SAFE_V1
+        {
+            itemId: "pvesail-cpu-info",
+            colspan: 2,
+            printBar: false,
+            title: gettext("CPU"),
+            multiField: true,
+            renderer: function(info) {
+                let data = info && info.data ? info.data : {};
+                let value = String(data.cpu_info || "").replace(/Â/g, "");
+                let opts = {};
+                String(data.pvesail_overview_options || "").split(/\n/).forEach(line => {
+                    let match = line.match(/^([a-z0-9_]+)=(.*)$/i);
+                    if (match) opts[match[1]] = match[2];
+                });
+                let on = key => opts[key] !== "0";
+                let visible = ["show_realtime", "show_minmax", "show_threads", "show_mode", "show_power"].some(key => opts[key] !== "0");
+                if (typeof Ext !== "undefined" && Ext.ComponentQuery) {
+                    Ext.defer(() => {
+                        let matches = Ext.ComponentQuery.query("#pvesail-cpu-info");
+                        let cmp = this && this.itemId === "pvesail-cpu-info" ? this : (matches.length === 1 ? matches[0] : null);
+                        if (cmp && !cmp.destroyed && typeof cmp.setVisible === "function") cmp.setVisible(visible);
+                    }, 0);
+                }
+                if (!visible) return "";
+                if (!value.trim()) {
+                    return "提示: 无 CPU 扩展信息";
+                }
+                let align = opts.align || "right";
+                let wrap = parts => {
+                    let items = parts.filter(Boolean);
+                    if (!items.length) return "提示: CPU 显示项均已隐藏";
+                    if (align === "tile") {
+                        return "<div style=\"display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:4px 14px;text-align:left;\">" + items.map(item => "<span>" + item + "</span>").join("") + "</div>";
+                    }
+                    let visualItems = items.filter(item => item.includes("pvesail-blocks"));
+                    let summaryItems = items.filter(item => !item.includes("pvesail-blocks"));
+                    let lines = [];
+                    if (summaryItems.length) lines.push(summaryItems.join(" | "));
+                    visualItems.forEach(item => lines.push(item));
+                    if (align === "right") {
+                        return "<span style=\"display:inline-block;text-align:right;\">" + lines.join("<br>") + "</span>";
+                    }
+                    let textAlign = ["left", "center", "right"].includes(align) ? align : "right";
+                    return "<div style=\"text-align:" + textAlign + ";white-space:normal;\">" + lines.join("<br>") + "</div>";
+                };
+                let parts = [];
+                let mode = value.match(/^([a-z][a-z0-9_-]*)$/m);
+                let scaling = value.match(/^CPU\(s\) scaling MHz:\s*(\d+)%/m);
+                let max = value.match(/^CPU max MHz:\s*([0-9.]+)/m);
+                let min = value.match(/^CPU min MHz:\s*([0-9.]+)/m);
+                let power = value.match(/^pvesail_pkg_power_w:\s*([0-9.]+)$/m) || value.match(/^([0-9.]+)$/m);
+                let legacyFreqs = [...value.matchAll(/^cpu\s+MHz\s*:\s*([0-9.]+)/gmi)].map(m => Number(m[1])).filter(n => Number.isFinite(n));
+                let threadMap = {};
+                [...value.matchAll(/^pvesail_cpu(\d+)_mhz:\s*([0-9.]+)/gmi)].forEach(match => {
+                    let id = Number(match[1]);
+                    let mhz = Number(match[2]);
+                    if (Number.isFinite(id) && Number.isFinite(mhz)) {
+                        threadMap[id] = { id, mhz };
+                    }
+                });
+                [...value.matchAll(/^pvesail_cpu(\d+)_max_mhz:\s*([0-9.]+)/gmi)].forEach(match => {
+                    let id = Number(match[1]);
+                    let maxMhz = Number(match[2]);
+                    if (Number.isFinite(id) && Number.isFinite(maxMhz)) {
+                        threadMap[id] = threadMap[id] || { id };
+                        threadMap[id].maxMhz = maxMhz;
+                    }
+                });
+                [...value.matchAll(/^pvesail_cpu(\d+)_baseline_max_mhz:\s*([0-9.]+)/gmi)].forEach(match => {
+                    let id = Number(match[1]);
+                    let maxMhz = Number(match[2]);
+                    if (Number.isFinite(id) && Number.isFinite(maxMhz)) {
+                        threadMap[id] = threadMap[id] || { id };
+                        if (!Number.isFinite(threadMap[id].maxMhz) || threadMap[id].maxMhz <= 0) {
+                            threadMap[id].maxMhz = maxMhz;
+                        }
+                    }
+                });
+                [...value.matchAll(/^pvesail_cpu(\d+)_package:\s*(-?[0-9]+)/gmi)].forEach(match => {
+                    let id = Number(match[1]);
+                    let pkg = Number(match[2]);
+                    if (Number.isFinite(id) && Number.isFinite(pkg)) {
+                        threadMap[id] = threadMap[id] || { id };
+                        threadMap[id].packageId = pkg;
+                    }
+                });
+                [...value.matchAll(/^pvesail_cpu(\d+)_capacity:\s*([0-9]+)/gmi)].forEach(match => {
+                    let id = Number(match[1]);
+                    let capacity = Number(match[2]);
+                    if (Number.isFinite(id) && Number.isFinite(capacity)) {
+                        threadMap[id] = threadMap[id] || { id };
+                        threadMap[id].capacity = capacity;
+                    }
+                });
+                [...value.matchAll(/^pvesail_cpu(\d+)_core_type:\s*([0-9]+)/gmi)].forEach(match => {
+                    let id = Number(match[1]);
+                    let coreType = Number(match[2]);
+                    if (Number.isFinite(id) && Number.isFinite(coreType)) {
+                        threadMap[id] = threadMap[id] || { id };
+                        threadMap[id].coreType = coreType;
+                    }
+                });
+                let threadInfos = Object.values(threadMap)
+                    .filter(thread => Number.isFinite(thread.id) && Number.isFinite(thread.mhz))
+                    .sort((a, b) => a.id - b.id);
+                if (!threadInfos.length && legacyFreqs.length) {
+                    threadInfos = legacyFreqs.map((mhz, idx) => ({ id: idx, mhz }));
+                }
+                threadInfos.forEach(thread => {
+                    if (!Number.isFinite(thread.packageId)) thread.packageId = 0;
+                });
+                let allFreqs = threadInfos.map(thread => thread.mhz);
+                if (on("show_mode") && mode) {
+                    parts.push("模式：" + mode[1]);
+                }
+                let freqParts = [];
+                if (on("show_realtime")) {
+                    let realtime = null;
+                    if (scaling && max) {
+                        realtime = Number(max[1]) * Number(scaling[1]) / 100;
+                    } else if (allFreqs.length) {
+                        realtime = allFreqs.reduce((sum, n) => sum + n, 0) / allFreqs.length;
+                    }
+                    if (Number.isFinite(realtime)) {
+                        freqParts.push("实时 " + realtime.toFixed(2) + " Mhz");
+                    }
+                }
+                if (on("show_minmax") && min) {
+                    freqParts.push("最小 " + Number(min[1]).toFixed(0) + " Mhz");
+                }
+                if (on("show_minmax") && max) {
+                    freqParts.push("最大 " + Number(max[1]).toFixed(0) + " Mhz");
+                }
+                if (freqParts.length) {
+                    parts.push("主频：" + freqParts.join(" | "));
+                }
+                if (on("show_power") && power) {
+                    parts.push("CPU 功耗：" + power[1] + " W");
+                } else if (on("show_power") && /pvesail_pkg_power_error: unavailable/.test(value)) {
+                    parts.push("CPU 功耗：不可用（请查看概要增强状态）");
+                }
+                let maxFreq = max ? Number(max[1]) : null;
+                let threadMaxFreq = thread => Number.isFinite(thread.maxMhz) && thread.maxMhz > 0 ? thread.maxMhz : maxFreq;
+                let maxGroups = [...new Set(threadInfos.map(thread => {
+                    let n = threadMaxFreq(thread);
+                    return Number.isFinite(n) ? Math.round(n) : null;
+                }).filter(n => Number.isFinite(n)))].sort((a, b) => a - b);
+                let hasHybridMax = maxGroups.length > 1 && maxGroups[maxGroups.length - 1] > maxGroups[0] * 1.05;
+                let coreLabel = thread => {
+                    let localMax = threadMaxFreq(thread);
+                    if (hasHybridMax && Number.isFinite(localMax)) {
+                        return Math.round(localMax) === maxGroups[maxGroups.length - 1] ? "P核" : "E核";
+                    }
+                    return "";
+                };
+                let escapeHtml = text => String(text).replace(/[&<>"']/g, ch => ({
+                    "&": "&amp;",
+                    "<": "&lt;",
+                    ">": "&gt;",
+                    "\"": "&quot;",
+                    "'": "&#39;",
+                }[ch]));
+                let heatBlock = (color, title) => {
+                    let tip = escapeHtml(title);
+                    return "<span data-qtip=\"" + tip + "\" style=\"display:inline-block;width:8px;height:14px;border-radius:2px;background:" + color + ";margin:0 1.5px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.18);vertical-align:-2px;\"></span>";
+                };
+                let blockRows = (blocks, perRow) => {
+                    let rows = [];
+                    for (let i = 0; i < blocks.length; i += perRow) {
+                        rows.push("<span class=\"pvesail-blocks\" style=\"display:inline-flex;gap:1px;white-space:nowrap;margin:0;\">" + blocks.slice(i, i + perRow).join("") + "</span>");
+                    }
+                    return "<span style=\"display:inline-block;text-align:right;line-height:16px;margin:4px 0 0 0;\">" + rows.join("<br>") + "</span>";
+                };
+                let freqColor = thread => {
+                    let freq = thread.mhz;
+                    let localMax = threadMaxFreq(thread);
+                    let n = Number(freq);
+                    if (!Number.isFinite(n) || !Number.isFinite(localMax) || localMax <= 0) return "#8b949e";
+                    if (n >= Math.floor(localMax)) return "#f2cc60";
+                    if (n >= localMax * 0.7) return "#f2cc60";
+                    return "#3fb950";
+                };
+                let sensorValue = String(data.sensors_info || "").replace(/Â/g, "");
+                let packageTemps = {};
+                [...sensorValue.matchAll(/^Package id\s+(\d+):\s*\+?([0-9.]+)/gmi)].forEach(match => {
+                    packageTemps[Number(match[1])] = Number(match[2]);
+                });
+                let tctlTemps = [...sensorValue.matchAll(/^Tctl:\s*\+?([0-9.]+)/gmi)].map(match => Number(match[1])).filter(Number.isFinite);
+                let packageIds = [...new Set(threadInfos.map(thread => thread.packageId).filter(Number.isFinite))].sort((a, b) => a - b);
+                if (packageIds.length >= 2) {
+                    packageIds.forEach((pkg, idx) => {
+                        if (!Number.isFinite(packageTemps[pkg]) && Number.isFinite(tctlTemps[idx])) {
+                            packageTemps[pkg] = tctlTemps[idx];
+                        }
+                    });
+                }
+                let threadSummary = (label, threads, temp) => {
+                    let freqs = threads.map(thread => thread.mhz).filter(Number.isFinite);
+                    if (!freqs.length) return "";
+                    let high = Math.max(...freqs);
+                    let low = Math.min(...freqs);
+                    let avg = freqs.reduce((total, n) => total + n, 0) / freqs.length;
+                    let full = threads.filter(thread => {
+                        let localMax = threadMaxFreq(thread);
+                        return Number.isFinite(localMax) && thread.mhz >= Math.floor(localMax);
+                    }).length;
+                    let blocks = threads.map(thread => {
+                        let localMax = threadMaxFreq(thread);
+                        let labelText = coreLabel(thread);
+                        let percent = Number.isFinite(localMax) && localMax > 0 ? thread.mhz / localMax * 100 : null;
+                        let title = "线程 " + thread.id + (labelText ? " " + labelText : "") + "：当前 " + thread.mhz.toFixed(3) + " MHz";
+                        if (Number.isFinite(localMax)) title += " / 最大 " + localMax.toFixed(0) + " MHz";
+                        if (Number.isFinite(percent)) title += " / 频率比例 " + percent.toFixed(0) + "%";
+                        return heatBlock(freqColor(thread), title);
+                    });
+                    let tempText = Number.isFinite(temp) ? "温度 " + temp.toFixed(1) + "°C | " : "";
+                    let freqText = label === "线程频率" ? "" : "频率 ";
+                    return label + "：" + tempText + freqText + "最高 " + high.toFixed(0) + " MHz / 平均 " + avg.toFixed(0) + " MHz / 最低 " + low.toFixed(0) + " MHz / 满频 " + full + "/" + threads.length + "<br>" + blockRows(blocks, 24);
+                };
+                if (on("show_threads") && threadInfos.length > 0) {
+                    if (packageIds.length >= 2) {
+                        packageIds.forEach((pkg, idx) => {
+                            let threads = threadInfos.filter(thread => thread.packageId === pkg);
+                            parts.push(threadSummary("CPU " + (idx + 1), threads, packageTemps[pkg]));
+                        });
+                    } else {
+                        let line = threadSummary("线程频率", threadInfos, null);
+                        let hybridText = hasHybridMax ? "，已按各线程最大频率区分P/E核" : "";
+                        parts.push(hybridText ? line.replace("<br>", hybridText + "<br>") : line);
+                    }
+                }
+                return wrap(parts);
+            },
+            value: "",
+        },
+        {
+            itemId: "pvesail-sensors-info",
+            colspan: 2,
+            printBar: false,
+            title: gettext("传感器"),
+            multiField: true,
+            renderer: function(info) {
+                let data = info && info.data ? info.data : {};
+                let value = String(data.sensors_info || "").replace(/Â/g, "");
+                let opts = {};
+                String(data.pvesail_overview_options || "").split(/\n/).forEach(line => {
+                    let match = line.match(/^([a-z0-9_]+)=(.*)$/i);
+                    if (match) opts[match[1]] = match[2];
+                });
+                let on = key => opts[key] !== "0";
+                let visible = ["show_cpu_temp", "show_core_temp", "show_gpu_temp", "show_board_temp", "show_chassis_temp", "show_fan"].some(key => opts[key] !== "0");
+                if (typeof Ext !== "undefined" && Ext.ComponentQuery) {
+                    Ext.defer(() => {
+                        let matches = Ext.ComponentQuery.query("#pvesail-sensors-info");
+                        let cmp = this && this.itemId === "pvesail-sensors-info" ? this : (matches.length === 1 ? matches[0] : null);
+                        if (cmp && !cmp.destroyed && typeof cmp.setVisible === "function") cmp.setVisible(visible);
+                    }, 0);
+                }
+                if (!visible) return "";
+                if (!value.trim()) {
+                    return "提示: 无传感器信息或未安装 lm-sensors";
+                }
+                let align = opts.align || "right";
+                let wrap = parts => {
+                    let items = parts.filter(Boolean);
+                    if (!items.length) return "提示: 传感器显示项均已隐藏";
+                    if (align === "tile") {
+                        return "<div style=\"display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:4px 14px;text-align:left;\">" + items.map(item => "<span>" + item + "</span>").join("") + "</div>";
+                    }
+                    let visualItems = items.filter(item => item.includes("pvesail-blocks"));
+                    let summaryItems = items.filter(item => !item.includes("pvesail-blocks"));
+                    let lines = [];
+                    if (summaryItems.length) lines.push(summaryItems.join(" | "));
+                    visualItems.forEach(item => lines.push(item));
+                    if (align === "right") {
+                        return "<span style=\"display:inline-block;text-align:right;\">" + lines.join("<br>") + "</span>";
+                    }
+                    let textAlign = ["left", "center", "right"].includes(align) ? align : "right";
+                    return "<div style=\"text-align:" + textAlign + ";white-space:normal;\">" + lines.join("<br>") + "</div>";
+                };
+                let tempColor = temp => {
+                    let n = Number(temp);
+                    if (!Number.isFinite(n)) return "";
+                    if (n >= 80) return "#ff6b6b";
+                    if (n >= 60) return "#f2cc60";
+                    return "#3fb950";
+                };
+                let colorTemp = text => {
+                    let match = String(text).match(/([0-9.]+)°C/);
+                    let color = match ? tempColor(match[1]) : "";
+                    return color ? "<span style=\"color:" + color + ";\">" + text + "</span>" : text;
+                };
+                let escapeHtml = text => String(text).replace(/[&<>"']/g, ch => ({
+                    "&": "&amp;",
+                    "<": "&lt;",
+                    ">": "&gt;",
+                    "\"": "&quot;",
+                    "'": "&#39;",
+                }[ch]));
+                let heatBlock = (color, title) => {
+                    let tip = escapeHtml(title);
+                    return "<span data-qtip=\"" + tip + "\" style=\"display:inline-block;width:8px;height:14px;border-radius:2px;background:" + color + ";margin:0 1.5px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.18);vertical-align:-2px;\"></span>";
+                };
+                let blockRows = (blocks, perRow) => {
+                    let rows = [];
+                    for (let i = 0; i < blocks.length; i += perRow) {
+                        rows.push("<span class=\"pvesail-blocks\" style=\"display:inline-flex;gap:1px;white-space:nowrap;margin:0;\">" + blocks.slice(i, i + perRow).join("") + "</span>");
+                    }
+                    return "<span style=\"display:inline-block;text-align:right;line-height:16px;margin:4px 0 0 0;\">" + rows.join("<br>") + "</span>";
+                };
+                let parts = [];
+                let cpu = value.match(/^(?:Tctl|Tdie|Package id \d+):\s*\+?([0-9.]+).*$/m);
+                let cores = [...value.matchAll(/^Core\s+(\d+):\s*\+?([0-9.]+).*$/gm)];
+                let gpu = value.match(/^edge:\s*\+?([0-9.]+).*$/m);
+                let board = value.match(/^acpitz-acpi-\d+[\s\S]*?^temp\d+:\s*\+?([0-9.]+).*$/m) || value.match(/^temp1:\s*\+?([0-9.]+).*$/m);
+                let chassis = value.match(/^(?:Chassis Temperature|Ambient(?: Temperature)?):\s*\+?([0-9.]+).*$/mi);
+                let fanBaselineMax = {};
+                [...value.matchAll(/^pvesail_fan_baseline_max:([^:\r\n]+):\s*([1-9][0-9]*)\s*RPM/gmi)].forEach(match => {
+                    let name = match[1].trim();
+                    let rpm = Number(match[2]);
+                    if (name && Number.isFinite(rpm) && rpm > 0) fanBaselineMax[name] = rpm;
+                });
+				let fans = [...value.matchAll(/^(?:pvesail_)?([A-Za-z0-9 _.-]*(?:(?:fan|pump|opt|processor|cpu|system)[A-Za-z0-9 _.-]*|fan\d+)):\s*([1-9][0-9]*)\s*RPM(?:\s+max\s+([1-9][0-9]*)\s*RPM)?.*$/gmi)];
+				if (!fans.length) {
+					fans = [...value.matchAll(/^(?:pvesail_)?([A-Za-z0-9 _.-]+):\s*([1-9][0-9]*)\s*RPM(?:\s+max\s+([1-9][0-9]*)\s*RPM)?.*$/gmi)];
+				}
+                if (on("show_cpu_temp") && cpu) parts.push(colorTemp("CPU：" + cpu[1] + "°C"));
+                if (on("show_core_temp") && cores.length) {
+                    let coreTemps = cores.map(core => ({ id: core[1], temp: Number(core[2]) })).filter(core => Number.isFinite(core.temp));
+                    if (coreTemps.length) {
+                        let temps = coreTemps.map(core => core.temp);
+                        let high = Math.max(...temps);
+                        let low = Math.min(...temps);
+                        let avg = temps.reduce((sum, n) => sum + n, 0) / temps.length;
+                        let blocks = coreTemps.map(core => heatBlock(tempColor(core.temp), "核心 " + core.id + "：" + core.temp.toFixed(1) + "°C"));
+                        parts.push("核心温度：最高 " + high.toFixed(1) + "°C / 平均 " + avg.toFixed(1) + "°C / 最低 " + low.toFixed(1) + "°C<br>" + blockRows(blocks, 24));
+                    }
+                }
+                if (on("show_gpu_temp") && gpu) parts.push(colorTemp("核显：" + gpu[1] + "°C"));
+                if (on("show_board_temp") && board) parts.push(colorTemp("主板：" + board[1] + "°C"));
+                if (on("show_chassis_temp") && chassis) parts.push(colorTemp("机箱/环境：" + chassis[1] + "°C"));
+                if (on("show_fan")) {
+                    if (fans.length) {
+                        let fanItems = fans.map((fan, idx) => ({
+                            name: fan[1].trim() || ("fan" + (idx + 1)),
+                            rpm: Number(fan[2]),
+                            maxRpm: Number(fan[3]),
+                        })).filter(fan => Number.isFinite(fan.rpm) && fan.rpm > 0);
+                        if (fanItems.length) {
+                            let rpms = fanItems.map(fan => fan.rpm);
+                            let high = Math.max(...rpms);
+                            let low = Math.min(...rpms);
+                            let avg = rpms.reduce((sum, n) => sum + n, 0) / rpms.length;
+                            let defaultFanMaxRpm = 2000;
+                            let fanBaselineRpm = fan => Number.isFinite(fanBaselineMax[fan.name]) && fanBaselineMax[fan.name] > 0 ? fanBaselineMax[fan.name] : 0;
+                            let effectiveMaxRpm = fan => Number.isFinite(fan.maxRpm) && fan.maxRpm > 0 ? fan.maxRpm : Math.max(defaultFanMaxRpm, fanBaselineRpm(fan));
+                            let fanPercent = fan => fan.rpm / effectiveMaxRpm(fan) * 100;
+                            let fanColor = fan => {
+                                let pct = fanPercent(fan);
+                                if (!Number.isFinite(pct)) return "#8b949e";
+                                if (pct >= 90) return "#ff6b6b";
+                                if (pct >= 75) return "#f2cc60";
+                                if (pct < 60) return "#3fb950";
+                                return "#8b949e";
+                            };
+                            let blocks = fanItems.map(fan => {
+                                let pct = fanPercent(fan);
+                                let title = fan.name + "：" + fan.rpm + "转/分钟";
+                                title += "（" + pct.toFixed(0) + "% / 最大 " + effectiveMaxRpm(fan) + "RPM";
+                                if (Number.isFinite(fan.maxRpm) && fan.maxRpm > 0) {
+                                    title += "）";
+                                } else if (fanBaselineRpm(fan) > defaultFanMaxRpm) {
+                                    title += "，基准缓存）";
+                                } else if (fanBaselineRpm(fan) > 0) {
+                                    title += "，默认值，观测基准 " + fanBaselineRpm(fan) + "RPM）";
+                                } else {
+                                    title += "，默认值）";
+                                }
+                                return heatBlock(fanColor(fan), title);
+                            });
+                            parts.push("风扇：最高 " + high.toFixed(0) + " / 平均 " + avg.toFixed(0) + " / 最低 " + low.toFixed(0) + " 转/分钟<br>" + blockRows(blocks, 24));
+                        }
+                    }
+                }
+                return parts.length ? wrap(parts) : "提示: 未识别到可显示的温度或风扇字段";
+            },
+            value: "",
+        },
+        {
+            itemId: "pvesail-ups-info",
+            colspan: 2,
+            printBar: false,
+            title: gettext("UPS 信息"),
+            multiField: true,
+            renderer: function(info) {
+                let data = info && info.data ? info.data : {};
+                let value = String(data.ups_info || "").replace(/Â/g, "");
+                let opts = {};
+                String(data.pvesail_overview_options || "").split(/\n/).forEach(line => {
+                    let match = line.match(/^([a-z0-9_]+)=(.*)$/i);
+                    if (match) opts[match[1]] = match[2];
+                });
+                let syncVisible = visible => {
+                    if (typeof Ext === "undefined" || !Ext.ComponentQuery) return;
+                    Ext.defer(function() {
+                        let cmp = Ext.ComponentQuery.query("#pvesail-ups-info")[0];
+                        if (cmp && typeof cmp.setVisible === "function") {
+                            cmp.setVisible(!!visible);
+                        }
+                    }, 0);
+                };
+                if (opts.show_ups === "0") {
+                    syncVisible(false);
+                    return "";
+                }
+                if (!value.trim()) {
+                    syncVisible(true);
+                    return "暂无 UPS 数据，可在 3 → 2 检查采集或 3 → 7 隐藏此行";
+                }
+                syncVisible(true);
+                let align = opts.align || "right";
+                let wrap = parts => {
+                    let items = parts.filter(Boolean).map(v => String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"));
+                    let lines = [];
+                    if (items.length) lines.push(items.slice(0, 5).join(" | "));
+                    if (items.length > 5) lines.push(items.slice(5, 10).join(" | "));
+                    if (items.length > 10) lines.push(items.slice(10).join(" | "));
+                    if (align === "right") {
+                        return "<span style=\"display:inline-block;text-align:right;\">" + lines.filter(Boolean).join("<br>") + "</span>";
+                    }
+                    let textAlign = ["left", "center", "right"].includes(align) ? align : "right";
+                    return "<div style=\"text-align:" + textAlign + ";white-space:normal;\">" + lines.filter(Boolean).join("<br>") + "</div>";
+                };
+                let map = Object.create(null);
+                value.split(/\n/).forEach(line => {
+                    let apc = line.match(/^([A-Z0-9]+)\s*:\s*(.*?)\s*$/);
+                    let nut = line.match(/^([a-z0-9_.-]+):\s*(.*?)\s*$/i);
+                    let match = apc || nut;
+                    if (match) map[match[1]] = match[2];
+                });
+                let clean = text => String(text || "").replace(/\s+(Percent|Volts?|Minutes?|Seconds?|Watts?)\b/gi, "").trim();
+                let statusText = raw => {
+                    let s = String(raw || "").toUpperCase();
+                    if (s.includes("USB_DETECTED")) return "已检测到 USB 设备（未配置监控服务）";
+                    if (s === "REMOTE_UNAVAILABLE") return "远程 NUT 不可用";
+                    let labels = { CONFIG_UNREADABLE:"配置不可读", NOBATT:"未检测到电池", COMMLOST:"通信中断", LOWBATT:"低电量", REPLACEBATT:"需更换电池", OVERLOAD:"过载", UNKNOWN:"未知", OL:"在线", ONLINE:"在线", OB:"电池供电", ONBATT:"电池供电", LB:"低电量", FSD:"强制关机", CHRG:"充电", DISCHRG:"放电", RB:"需更换电池", OVER:"过载", OFF:"离线" };
+                    if (s) return s.split(/\s+/).map(flag => labels[flag] || flag).join(" / ");
+                    return raw || "未知";
+                };
+                let senseText = raw => {
+                    let s = String(raw || "").toLowerCase();
+                    if (s.includes("low")) return "低";
+                    if (s.includes("high")) return "高";
+                    if (s.includes("medium")) return "中";
+                    return raw || "";
+                };
+                let model = map.MODEL || [map["device.mfr"], map["device.model"] || map["ups.model"]].filter(Boolean).join(" ");
+                let usbDetectedOnly = String(map["ups.status"] || "").toUpperCase().includes("USB_DETECTED") || map["pvesail.note"] === "detected-usb-without-monitor-service";
+                let status = String(map.STATUS || map["ups.status"] || "").toUpperCase();
+                let parts = [model || "UPS", "状态: " + statusText(status)];
+                if (/\b(COMMLOST|REMOTE_UNAVAILABLE|CONFIG_UNREADABLE)\b/.test(status)) {
+                    parts.push("请在 3 → 2 检查采集");
+                } else {
+                    let number = (raw, max = Infinity) => {
+                        let text = clean(raw);
+                        if (!/^\d+(\.\d+)?$/.test(text)) return null;
+                        let n = Number(text);
+                        return Number.isFinite(n) && n <= max ? n : null;
+                    };
+                    let load = number(map.LOADPCT || map["ups.load"]);
+                    let watts = number(map["ups.realpower"]);
+                    let nominal = number(map.NOMPOWER || map["ups.realpower.nominal"]);
+                    if (map.SENSE) parts.push("灵敏度: " + senseText(map.SENSE));
+                    if (!usbDetectedOnly && load !== null) {
+                        parts.push("负载: " + load.toFixed(1) + "%");
+                        if (watts === null && nominal > 0 && Number.isFinite(load * nominal)) {
+                            parts.push("估算 " + (load * nominal / 100).toFixed(1) + "W");
+                        }
+                    }
+                    if (watts !== null) parts.push("有功功率: " + watts.toFixed(1) + "W");
+                    let lineV = number(map.LINEV || map["input.voltage"]);
+                    if (lineV !== null) parts.push("市电电压: " + lineV + "V");
+                    if (map.STARTTIME) parts.push("启动时间: " + map.STARTTIME);
+                    if (!/\bNOBATT\b/.test(status)) {
+                        let charge = number(map.BCHARGE || map["battery.charge"], 100);
+                        let low = number(map.MBATTCHG || map["battery.charge.low"], 100);
+                        let runtime = number(map.TIMELEFT || map["battery.runtime"]);
+                        let voltage = number(map.BATTV || map["battery.voltage"]);
+                        if (charge !== null) parts.push("当前电量: " + charge + "%");
+                        if (low !== null) parts.push("低电量阈值: " + low + "%");
+                        if (runtime !== null) parts.push("剩余时间: " + (map.TIMELEFT ? runtime : runtime / 60).toFixed(1) + "分钟");
+                        if (voltage !== null) parts.push("电池电压: " + voltage + "V");
+                        if (map.BATTDATE || map["battery.date"]) parts.push("换电日期: " + (map.BATTDATE || map["battery.date"]));
+                    }
+                    if (map.NUMXFERS) parts.push("停电次数: " + clean(map.NUMXFERS) + "次");
+                }
+                if (map["pvesail.note"] === "detected-usb-without-monitor-service") parts.push("提示: 安装并配置 apcupsd 或 NUT 后可显示电量、负载和剩余时间");
+                if (map["pvesail.note"] === "detected-laptop-battery") parts.push("提示: 这是主机内置电池，可作为临时 UPS；不代表独立 UPS 监控");
+                return wrap(parts);
+            },
+            value: "",
+        },
+        {
+            itemId: "pvesail-nvme0-status",
+            colspan: 2,
+            printBar: false,
+            title: gettext("磁盘"),
+            multiField: true,
+            renderer: function(info) {
+                let data = info && info.data ? info.data : {};
+                let value = String(data.nvme0_status || "").replace(/Â/g, "");
+                let opts = {};
+                String(data.pvesail_overview_options || "").split(/\n/).forEach(line => {
+                    let match = line.match(/^([a-z0-9_]+)=(.*)$/i);
+                    if (match) opts[match[1]] = match[2];
+                });
+                let visible = ["show_nvme"].some(key => opts[key] !== "0");
+                if (typeof Ext !== "undefined" && Ext.ComponentQuery) {
+                    Ext.defer(() => {
+                        let matches = Ext.ComponentQuery.query("#pvesail-nvme0-status");
+                        let cmp = this && this.itemId === "pvesail-nvme0-status" ? this : (matches.length === 1 ? matches[0] : null);
+                        if (cmp && !cmp.destroyed && typeof cmp.setVisible === "function") cmp.setVisible(visible);
+                    }, 0);
+                }
+                if (!visible) return "";
+                let align = opts.align || "right";
+                let wrapRows = rows => {
+                    let lines = rows.filter(Boolean);
+                    if (!lines.length) return "";
+                    let textAlign = ["left", "center", "right"].includes(align) ? align : "right";
+                    if (align === "right") {
+                        return "<div style=\"display:grid;grid-template-columns:minmax(56px,auto) minmax(0,1fr);gap:4px 12px;text-align:right;align-items:start;width:100%;max-width:100%;overflow:visible;\">" + lines.join("") + "</div>";
+                    }
+                    return "<div style=\"display:grid;grid-template-columns:minmax(56px,auto) minmax(0,1fr);gap:4px 12px;text-align:" + textAlign + ";align-items:start;width:100%;max-width:100%;overflow:visible;\">" + lines.join("") + "</div>";
+                };
+                if (!value.trim()) {
+                    return "提示: 未检测到可显示的磁盘或磁盘已直通";
+                }
+                let escapeHtml = text => String(text).replace(/[&<>"']/g, ch => ({
+                    "&": "&amp;",
+                    "<": "&lt;",
+                    ">": "&gt;",
+                    "\"": "&quot;",
+                    "'": "&#39;",
+                }[ch]));
+                let statusText = (text, color, tip) => {
+                    let attrs = "";
+                    let style = "color:" + color + ";";
+                    if (tip) {
+                        attrs = " data-qtip=\"" + escapeHtml(tip) + "\"";
+                        style += "cursor:help;";
+                    }
+                    return "<span" + attrs + " style=\"" + style + "\">" + text + "</span>";
+                };
+                let clean = text => String(text || "").replace(/[ ,]/g, "");
+                let cell = (label, detailLines) => {
+                    let safeLabel = escapeHtml(label);
+                    let details = detailLines.filter(Boolean).map(line => "<span style=\"display:block;white-space:normal;overflow:visible;text-overflow:clip;\">" + line + "</span>").join("");
+                    return "<span style=\"font-weight:600;white-space:nowrap;\">" + safeLabel + "</span><span style=\"display:block;white-space:normal;overflow:visible;text-overflow:clip;line-height:1.34;min-width:0;\">" + details + "</span>";
+                };
+                let segments = value.includes("PVESAIL_DISK_BEGIN")
+                    ? value.split("PVESAIL_DISK_BEGIN").map(part => part.replace(/PVESAIL_DISK_END/g, "").trim()).filter(Boolean)
+                    : [value.trim()];
+                let diskInfo = segment => {
+                    let device = segment.match(/^Device:\s*(.+)$/m);
+                    let rawType = segment.match(/^Type:\s*(.+)$/m);
+                    let type = rawType ? rawType[1].trim().toUpperCase() : "";
+                    if (!type && device && /\/nvme/i.test(device[1])) type = "NVME";
+                    if (!type && device && /\/sd[a-z]+/i.test(device[1])) type = "SATA";
+                    let family = type === "NVME" ? "NVME" : (type === "SATA" ? "SATA" : "Disk");
+                    let dev = device ? device[1].trim() : "";
+                    let priority = family === "NVME" ? 0 : (family === "SATA" ? 1 : 2);
+                    return { segment, dev, family, priority };
+                };
+                let naturalCmp = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
+                let disks = segments.map(diskInfo).filter(disk => !/^\/dev\/(?:zd|rbd|drbd)\d/.test(disk.dev)).sort((a, b) => a.priority - b.priority || naturalCmp(a.dev, b.dev));
+                if (!disks.length) return "提示: 未检测到可显示的磁盘或磁盘已直通";
+                let counters = {};
+                let diskRows = [];
+                disks.forEach(disk => {
+                    let segment = disk.segment;
+                    let family = disk.family;
+                    counters[family] = (counters[family] || 0) + 1;
+                    let label = family + counters[family];
+                    let model = segment.match(/^\s*(?:Model Number|Device Model):\s*(.+)$/m);
+                    let capacity = segment.match(/^\s*Namespace \d+ Size\/Capacity:[^\[]*\[([^\]]+)\]/m);
+                    let temp = segment.match(/^\s*Temperature:\s*([0-9]+)/m);
+                    // nvme and smartctl may both report a value. Keep the more severe reading.
+                    let health = Array.from(segment.matchAll(/^[ \t]*Health:[ \t]*(.+)$/gm), m => m[1].trim());
+                    let critical = Array.from(segment.matchAll(/^[ \t]*Critical Warning:[ \t]*(0x[\da-f]+|\d+)\b/gmi), m => Number(m[1]));
+                    let largestCount = pattern => Array.from(segment.matchAll(pattern), m => Number(clean(m[1])))
+                        .reduce((highest, n) => Math.max(highest, n), 0);
+                    let percentages = re => Array.from(segment.matchAll(re), m => Number(m[1])).filter(Number.isFinite);
+                    let spares = percentages(/^[ \t]*Available Spare:[ \t]*(\d+)%/gm).filter(n => n <= 100);
+                    let limits = percentages(/^[ \t]*Available Spare Threshold:[ \t]*(\d+)%/gm).filter(n => n <= 100);
+                    let usage = percentages(/^[ \t]*Percentage Used:[ \t]*(\d+)/gm);
+                    let spare = spares.length ? Math.min(...spares) : null;
+                    let spareThreshold = limits.length ? Math.max(...limits) : null;
+                    let used = usage.length ? Math.max(...usage) : null;
+                    let remainingLife = used === null ? null : Math.max(0, 100 - used);
+                    let read = segment.match(/^\s*Data Units Read:[^\[]*\[([^\]]+)\]/m);
+                    let written = segment.match(/^\s*Data Units Written:[^\[]*\[([^\]]+)\]/m);
+                    let cycles = segment.match(/^\s*Power Cycles:\s*([0-9,]+)/m);
+                    let hours = segment.match(/^\s*Power On Hours:\s*([0-9,]+)/m);
+                    let unsafe = segment.match(/^\s*Unsafe Shutdowns:\s*([0-9,]+)/m);
+                    let mediaErrors = largestCount(/^\s*Media and Data Integrity Errors:\s*([0-9,]+)/gm);
+                    let errorLog = largestCount(/^\s*Error Information Log Entries:\s*([0-9,]+)/gm);
+                    let reallocated = largestCount(/^\s*Reallocated Sectors:\s*([0-9,]+)/gm);
+                    let pending = largestCount(/^\s*Pending Sectors:\s*([0-9,]+)/gm);
+                    let uncorrectable = largestCount(/^\s*Uncorrectable Sectors:\s*([0-9,]+)/gm);
+                    let crc = largestCount(/^\s*CRC Errors:\s*([0-9,]+)/gm);
+                    let io = segment.match(/^\s*\S+\s+((?:[0-9.]+\s+){10,}[0-9.]+)/m);
+                    let warnings = [];
+                    let hasHealth = health.some(text => /^(PASSED|OK)$/i.test(text));
+                    let fault = health.find(text => !/^(PASSED|OK|UNKNOWN|N\/A|UNAVAILABLE)$/i.test(text));
+                    let criticalFault = critical.find(n => n !== 0);
+                    if (fault) warnings.push("健康 " + escapeHtml(fault));
+                    if (criticalFault) warnings.push("Critical 0x" + criticalFault.toString(16));
+                    if (spare !== null && spareThreshold !== null && spare <= spareThreshold) warnings.push("备用空间" + spare + "%");
+                    if (used !== null && used >= 90) warnings.push("寿命剩余" + remainingLife + "%");
+                    if (mediaErrors > 0) warnings.push("介质错误" + mediaErrors);
+                    if (reallocated > 0) warnings.push("重映射" + reallocated);
+                    if (pending > 0) warnings.push("待映射" + pending);
+                    if (uncorrectable > 0) warnings.push("不可校正" + uncorrectable);
+                    if (crc > 0) warnings.push("CRC " + crc);
+                    let lifeTip = Number.isFinite(remainingLife) ? "剩余寿命 " + remainingLife + "%" : "";
+                    let line1 = [
+                        escapeHtml(model ? model[1].trim() : label),
+                        warnings.length ? statusText("状态: 警告 " + warnings.join(", "), "#ff6b6b", lifeTip) :
+                            (hasHealth || (critical.length && !health.length)) ? statusText("状态: 正常", "#3fb950", lifeTip) :
+                            statusText("状态: 未知", "#8b949e", "未取得有效的健康状态"),
+                    ];
+                    let line2 = [];
+                    if (capacity) line2.push("容量: " + clean(capacity[1]));
+                    if (spare !== null) line2.push("备用空间: " + spare + "%");
+                    if (remainingLife !== null) line2.push("寿命: " + remainingLife + "%");
+                    if (temp) line2.push("温度: " + temp[1] + "°C");
+                    let line3 = [];
+                    if (read) line3.push("已读: " + clean(read[1]));
+                    if (written) line3.push("已写: " + clean(written[1]));
+                    let line4 = [];
+                    let ioParts = [];
+                    if (io) {
+                        let nums = io[1].trim().split(/\s+/).map(Number);
+                        if (nums.length > 10) {
+                            ioParts.push("读-速度" + (nums[1] / 1024).toFixed(2) + "MB/s, 延迟" + nums[4] + "ms");
+                            ioParts.push("写-速度" + (nums[7] / 1024).toFixed(2) + "MB/s, 延迟" + nums[10] + "ms");
+                            line4.push("I/O: " + ioParts.join(" / "));
+                            line4.push("负载" + nums[nums.length - 1] + "%");
+                        }
+                    }
+                    let line5 = [];
+                    if (errorLog > 0) line5.push("错误日志累计: " + errorLog);
+                    if (cycles) line5.push("通电: " + clean(cycles[1]) + "次");
+                    if (unsafe) line5.push("不安全断电: " + clean(unsafe[1]) + "次");
+                    if (hours) line5.push("累计: " + clean(hours[1]) + "小时");
+                    diskRows.push(cell(label, [line1.join(" | "), line2.join(" | "), line3.join(" | "), line4.join(" | "), line5.join(" | ")]));
+                });
+                return wrapRows(diskRows);
+            },
+            value: "",
+        },
+	        // PVESAIL_END_OVERVIEW

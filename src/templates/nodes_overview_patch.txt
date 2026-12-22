@@ -1,0 +1,354 @@
+
+        # PVESAIL_BEGIN_OVERVIEW
+        my $pvesail_config_file = "/var/lib/pvesail/overview.conf";
+        my $pvesail_overview_options = "";
+        if (open(my $pvesail_config_fh, "<", $pvesail_config_file)) {
+            local $/;
+            $pvesail_overview_options = <$pvesail_config_fh> // "";
+            close $pvesail_config_fh;
+        }
+        if (!$pvesail_overview_options) {
+            $pvesail_overview_options = "show_realtime=1\nshow_minmax=1\nshow_threads=1\nshow_mode=1\nshow_power=1\nshow_cpu_temp=1\nshow_core_temp=1\nshow_gpu_temp=1\nshow_board_temp=1\nshow_fan=1\nshow_ups=1\nshow_nvme=1\nalign=right\n";
+        }
+        $res->{pvesail_overview_options} = $pvesail_overview_options;
+
+	        my $pvesail_run_shell = sub {
+	            my ($timeout, $cmd) = @_;
+	            return "" if !$cmd;
+	            $timeout = int($timeout || 2);
+	            $timeout = 2 if $timeout < 1;
+	            $timeout = 10 if $timeout > 10;
+	            return "" if $cmd !~ /^([[:print:]\r\n\t]+)$/;
+	            $cmd = $1;
+	            $cmd = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; export PATH\n" . $cmd;
+	            my $output = "";
+            if (open(my $fh, "-|", "timeout", "${timeout}s", "sh", "-c", $cmd)) {
+                local $/;
+                $output = <$fh> // "";
+                close $fh;
+            }
+            return $output;
+        };
+
+        my $pvesail_cpumodes = $pvesail_run_shell->(1, "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor");
+        my $pvesail_cpupowers = $pvesail_run_shell->(3, q@
+            # PVESAIL_POWER_V2: use the native, bounded collector shared with CPU status.
+            # PVESAIL_POWER_CACHE_V1: read a fresh root-owned sample for unprivileged workers.
+            /usr/local/bin/pvesail --overview-package-power 2>/dev/null || true
+        @);
+        my $pvesail_cpufreqs = $pvesail_run_shell->(1, q{lscpu | grep -E "CPU\\(s\\) scaling MHz|CPU max MHz|CPU min MHz|CPU MHz"});
+        my $pvesail_threadfreqs = $pvesail_run_shell->(2, q@
+            awk -F": " '
+                $1 == "processor" { cpu=$2 }
+                tolower($1) == "cpu mhz" && cpu != "" {
+                    printf "pvesail_cpu%s_mhz: %s\n", cpu, $2
+                }
+            ' /proc/cpuinfo
+            for d in /sys/devices/system/cpu/cpu[0-9]*; do
+                [ -d "$d" ] || continue
+                cpu="${d##*/cpu}"
+                if [ -r "$d/topology/physical_package_id" ]; then
+                    pkg="$(cat "$d/topology/physical_package_id" 2>/dev/null)"
+                    case "$pkg" in ""|*[!0-9-]*) ;; *) printf "pvesail_cpu%s_package: %s\n" "$cpu" "$pkg" ;; esac
+                fi
+                cur_khz=""
+                for cur_file in "$d/cpufreq/scaling_cur_freq" "$d/cpufreq/cpuinfo_cur_freq"; do
+                    [ -r "$cur_file" ] || continue
+                    cur_khz="$(cat "$cur_file" 2>/dev/null)"
+                    case "$cur_khz" in ""|*[!0-9]*) cur_khz="" ;; esac
+                    [ -n "$cur_khz" ] && [ "$cur_khz" -gt 0 ] && break
+                done
+                if [ -n "$cur_khz" ] && [ "$cur_khz" -gt 0 ]; then
+                    awk -v cpu="$cpu" -v khz="$cur_khz" 'BEGIN { printf "pvesail_cpu%s_mhz: %.3f\n", cpu, khz / 1000 }'
+                fi
+                max_khz=""
+                for max_file in "$d/cpufreq/cpuinfo_max_freq" "$d/cpufreq/scaling_max_freq"; do
+                    [ -r "$max_file" ] || continue
+                    max_khz="$(cat "$max_file" 2>/dev/null)"
+                    case "$max_khz" in ""|*[!0-9]*) max_khz="" ;; esac
+                    [ -n "$max_khz" ] && [ "$max_khz" -gt 0 ] && break
+                done
+                if [ -n "$max_khz" ] && [ "$max_khz" -gt 0 ]; then
+                    awk -v cpu="$cpu" -v khz="$max_khz" 'BEGIN { printf "pvesail_cpu%s_max_mhz: %.3f\n", cpu, khz / 1000 }'
+                fi
+                if [ -r "$d/cpu_capacity" ]; then
+                    cap="$(cat "$d/cpu_capacity" 2>/dev/null)"
+                    case "$cap" in ""|*[!0-9]*) ;; *) printf "pvesail_cpu%s_capacity: %s\n" "$cpu" "$cap" ;; esac
+                fi
+                if [ -r "$d/topology/core_type" ]; then
+                    ctype="$(cat "$d/topology/core_type" 2>/dev/null)"
+                    case "$ctype" in ""|*[!0-9]*) ;; *) printf "pvesail_cpu%s_core_type: %s\n" "$cpu" "$ctype" ;; esac
+                fi
+            done
+        @);
+        $res->{cpu_info} = $pvesail_cpumodes . $pvesail_cpupowers . $pvesail_cpufreqs . $pvesail_threadfreqs;
+        if (open(my $pvesail_baseline_fh, "<", "/var/lib/pvesail/overview-baseline-cache")) {
+            local $/;
+            $res->{cpu_info} .= <$pvesail_baseline_fh> // "";
+            close $pvesail_baseline_fh;
+        }
+
+        $res->{sensors_info} = $pvesail_run_shell->(3, q@
+            command -v sensors >/dev/null 2>&1 && sensors
+            pvesail_seen_hwmon_fan=0
+            for f in /sys/class/hwmon/hwmon*/fan*_input; do
+                [ -r "$f" ] || continue
+                rpm="$(cat "$f" 2>/dev/null)"
+                case "$rpm" in ""|*[!0-9]*) continue ;; esac
+                [ "$rpm" -gt 0 ] || continue
+                pvesail_seen_hwmon_fan=1
+                label_file="$(dirname "$f")/$(basename "$f" _input)_label"
+                if [ -r "$label_file" ]; then
+                    label="$(cat "$label_file" 2>/dev/null)"
+                else
+                    label="$(basename "$f" _input)"
+                fi
+                max_file="$(dirname "$f")/$(basename "$f" _input)_max"
+                max_rpm=""
+                if [ -r "$max_file" ]; then
+                    max_rpm="$(cat "$max_file" 2>/dev/null)"
+                    case "$max_rpm" in ""|*[!0-9]*) max_rpm="" ;; esac
+                fi
+                if [ -n "$max_rpm" ] && [ "$max_rpm" -gt 0 ]; then
+                    printf "pvesail_%s: %s RPM max %s RPM\n" "$label" "$rpm" "$max_rpm"
+                else
+                    printf "pvesail_%s: %s RPM\n" "$label" "$rpm"
+                fi
+            done
+            if command -v ipmitool >/dev/null 2>&1; then
+                timeout 3s ipmitool sdr type Fan 2>/dev/null | awk -F"|" "
+                    /RPM/ {
+                        name=\$1; value=\$2;
+                        gsub(/^[ \t]+|[ \t]+$/, \"\", name);
+                        gsub(/^[ \t]+|[ \t]+$/, \"\", value);
+                        split(value, parts, /[ \t]+/);
+                        if (name != \"\" && parts[1] ~ /^[0-9]+$/ && parts[1] > 0) {
+                            printf \"pvesail_%s: %s RPM\n\", name, parts[1];
+                        }
+                    }
+                "
+            fi
+            [ -r /var/lib/pvesail/overview-baseline-cache ] && cat /var/lib/pvesail/overview-baseline-cache
+        @);
+
+        $res->{ups_info} = $pvesail_run_shell->(2, q@
+            # PVESAIL_UPS_BATTERY_V1: use standard apcupsd/NUT/USB or laptop battery data.
+            if [ ! -x /var/lib/pvesail ]; then
+                printf 'ups.status: CONFIG_UNREADABLE\n'
+                exit 0
+            fi
+            if [ -e /var/lib/pvesail/nut-target ] || [ -L /var/lib/pvesail/nut-target ]; then
+                /usr/local/bin/pvesail --read-remote-nut 2>/dev/null || printf 'ups.status: REMOTE_UNAVAILABLE\n'
+                exit 0
+            fi
+            if command -v apcaccess >/dev/null 2>&1; then
+                pvesail_apc="$(apcaccess status 2>/dev/null | grep -E "^(MODEL|STATUS|SENSE|LOADPCT|LINEV|STARTTIME|BCHARGE|MBATTCHG|TIMELEFT|NUMXFERS|BATTV|BATTDATE|NOMPOWER)[[:space:]]*:" || true)"
+                if printf '%s\n' "$pvesail_apc" | grep -q '^STATUS[[:space:]]*:'; then
+                    printf "%s\n" "$pvesail_apc"
+                    exit 0
+                fi
+            fi
+            if command -v upsc >/dev/null 2>&1; then
+                ups_name="$(upsc -l 2>/dev/null | head -n 1)"
+                if [ -n "$ups_name" ]; then
+                    pvesail_nut="$(upsc "$ups_name" 2>/dev/null | grep -E "^(device.mfr|device.model|ups.model|ups.status|ups.load|ups.realpower|ups.realpower.nominal|battery.charge|battery.charge.low|battery.runtime|battery.voltage|battery.date|input.voltage):" || true)"
+                    if [ -n "$pvesail_nut" ]; then
+                        printf "%s\n" "$pvesail_nut"
+                        exit 0
+                    fi
+                fi
+            fi
+            if command -v lsusb >/dev/null 2>&1; then
+                pvesail_usb="$(lsusb 2>/dev/null | awk '
+                    BEGIN { IGNORECASE=1 }
+                    /Uninterruptible Power Supply|American Power Conversion|APC|Eaton|CyberPower|UPS/ {
+                        model=$0
+                        sub(/^Bus [0-9]+ Device [0-9]+: ID [^ ]+ /, "", model)
+                        print "device.model: " model
+                        print "ups.status: USB_DETECTED"
+                        print "pvesail.note: detected-usb-without-monitor-service"
+                        exit
+                    }
+                ')"
+                if [ -n "$pvesail_usb" ]; then
+                    printf "%s\n" "$pvesail_usb"
+                    exit 0
+                fi
+            fi
+            for pvesail_battery in /sys/class/power_supply/BAT*; do
+                [ -d "$pvesail_battery" ] || continue
+                pvesail_battery_name="${pvesail_battery##*/}"
+                pvesail_battery_status="$(cat "$pvesail_battery/status" 2>/dev/null || true)"
+                case "$pvesail_battery_status" in
+                    Charging) pvesail_ups_status="CHRG" ;;
+                    Discharging) pvesail_ups_status="DISCHRG" ;;
+                    Full|Not\ charging) pvesail_ups_status="OL" ;;
+                    *) pvesail_ups_status="UNKNOWN" ;;
+                esac
+                printf "device.model: System Battery %s\n" "$pvesail_battery_name"
+                printf "ups.status: %s\n" "$pvesail_ups_status"
+                printf "pvesail.note: detected-laptop-battery\n"
+                pvesail_capacity="$(cat "$pvesail_battery/capacity" 2>/dev/null || true)"
+                case "$pvesail_capacity" in
+                    ''|*[!0-9]*) ;;
+                    *) [ "$pvesail_capacity" -ge 0 ] && [ "$pvesail_capacity" -le 100 ] && printf "battery.charge: %s\n" "$pvesail_capacity" ;;
+                esac
+                pvesail_voltage="$(cat "$pvesail_battery/voltage_now" 2>/dev/null || true)"
+                case "$pvesail_voltage" in
+                    ''|*[!0-9]*) ;;
+                    *) awk -v value="$pvesail_voltage" 'BEGIN { if (value > 0) printf "battery.voltage: %.3f\n", value / 1000000 }' ;;
+                esac
+                pvesail_energy="$(cat "$pvesail_battery/energy_now" 2>/dev/null || true)"
+                pvesail_power="$(cat "$pvesail_battery/power_now" 2>/dev/null || true)"
+                case "$pvesail_energy:$pvesail_power" in
+                    *[!0-9:]*|:*) ;;
+                    *) awk -v energy="$pvesail_energy" -v power="$pvesail_power" 'BEGIN { if (energy > 0 && power > 0) printf "battery.runtime: %.0f\n", energy * 3600 / power }' ;;
+                esac
+                break
+            done
+        @);
+
+        $res->{nvme0_status} = $pvesail_run_shell->(8, q@
+            if command -v lsblk >/dev/null 2>&1; then
+                lsblk -bdn -o NAME,TYPE,SIZE 2>/dev/null | awk '$2 == "disk" && $3 > 0 { print $1 }' | sort | while read name; do
+                    case "$name" in ""|loop*|ram*|zram*|nbd*|fd*|sr*|dm-*|md*|zd*|rbd*|drbd*) continue ;; esac
+                    dev="/dev/$name"
+                    [ -b "$dev" ] || continue
+                    case "$name" in
+                        nvme*n*) kind="NVME" ;;
+                        sd*) kind="SATA" ;;
+                        vd*) kind="VirtIO" ;;
+                        xvd*) kind="Xen" ;;
+                        *) kind="Disk" ;;
+                    esac
+                    printf "PVESAIL_DISK_BEGIN\n"
+                    printf "Device: %s\n" "$dev"
+                    printf "Type: %s\n" "$kind"
+                    model=""
+                    [ -r "/sys/block/${name}/device/model" ] && model="$(cat "/sys/block/${name}/device/model" 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+                    [ -n "$model" ] || model="$(lsblk -dn -o MODEL "$dev" 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+                    [ -n "$model" ] && printf "Model Number: %s\n" "$model"
+                    pvesail_cache_hit=0
+                    pvesail_cache="/var/lib/pvesail/disk-smart-cache"
+                    if [ -r "$pvesail_cache" ]; then
+                        seq="$(cat "/sys/block/$name/diskseq" 2>/dev/null || true)"
+                        boot="$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || true)"
+                        now="$(cut -d. -f1 /proc/uptime 2>/dev/null || true)"
+                        pvesail_cache_text="$(awk -v dev="$dev" -v boot="$boot" -v seq="$seq" -v now="$now" '
+                            $0 == "PVESAIL_DISK_BEGIN" { inblock=1; keep=0; fresh=0; buf=""; next }
+                            $0 == "PVESAIL_DISK_END" {
+                                if (inblock && keep && fresh) printf "%s", buf
+                                inblock=0; next
+                            }
+                            inblock && $1 == "Cache-Sample:" {
+                                fresh=(NF==4 && boot!="" && $2==boot && seq~/^[1-9][0-9]*$/ && $3==seq && now~/^[0-9]+$/ && $4~/^[0-9]+$/ && now >= $4 && now-$4 <= 660)
+                                next
+                            }
+                            inblock {
+                                if ($0 == "Device: " dev) keep=1
+                                if ($0 !~ /^(Device|Type|Model Number):/) buf = buf $0 "\n"
+                            }
+                        ' "$pvesail_cache" 2>/dev/null || true)"
+                        [ "$seq" = "$(cat "/sys/block/$name/diskseq" 2>/dev/null || true)" ] || pvesail_cache_text=""
+                        if [ -n "$pvesail_cache_text" ]; then
+                            printf "%s\n" "$pvesail_cache_text"
+                            pvesail_cache_hit=1
+                        fi
+                    fi
+                    if [ "$pvesail_cache_hit" -eq 0 ] && command -v blockdev >/dev/null 2>&1; then
+                        bytes="$(blockdev --getsize64 "$dev" 2>/dev/null)"
+                        case "$bytes" in
+                            ''|*[!0-9]*) ;;
+                            *) awk -v b="$bytes" 'BEGIN { printf "Namespace 1 Size/Capacity: [%.2f GB]\n", b/1000000000 }' ;;
+                        esac
+                    fi
+                    if [ "$pvesail_cache_hit" -eq 0 ] && [ "$kind" = "NVME" ] && command -v nvme >/dev/null 2>&1; then
+                        nvme smart-log "$dev" 2>/dev/null | awk -F: '
+                            function trim(v) { gsub(/^[ \t]+|[ \t]+$/, "", v); return v }
+                            function key_name(v) { v=tolower(trim(v)); gsub(/[ \t]+/, "_", v); return v }
+                            function pct(v) { v=trim(v); sub(/%/, "", v); return v "%" }
+                            function temp_c(v, first) {
+                                v=trim(v)
+                                first=v
+                                sub(/ .*/, "", first)
+                                if (first ~ /^[0-9]+$/ && v ~ /F/) {
+                                    return int((first - 32) * 5 / 9 + 0.5)
+                                }
+                                return first
+                            }
+                            function data_units(v) {
+                                raw=trim(v)
+                                count=raw
+                                sub(/[ \t(].*/, "", count)
+                                display=raw
+                                if (display ~ /\(/) {
+                                    sub(/^[^(]*\(/, "[", display)
+                                    sub(/\).*/, "]", display)
+                                    return count " " display
+                                }
+                                return "[" count "]"
+                            }
+                            {
+                                key=key_name($1)
+                                value=trim($2)
+                                if (key == "critical_warning") print "Critical Warning: " value
+                                if (key == "temperature") print "Temperature: " temp_c(value)
+                                if (key == "available_spare" || key == "avail_spare") print "Available Spare: " pct(value)
+                                if (key == "available_spare_threshold" || key == "spare_thresh") print "Available Spare Threshold: " pct(value)
+                                if (key == "percentage_used") { sub(/%/, "", value); print "Percentage Used: " value }
+                                if (key == "data_units_read") print "Data Units Read: " data_units(value)
+                                if (key == "data_units_written") print "Data Units Written: " data_units(value)
+                                if (key == "power_cycles") print "Power Cycles: " value
+                                if (key == "power_on_hours") print "Power On Hours: " value
+                                if (key == "unsafe_shutdowns") print "Unsafe Shutdowns: " value
+                                if (key == "media_errors") print "Media and Data Integrity Errors: " value
+                                if (key == "num_err_log_entries") print "Error Information Log Entries: " value
+                            }
+                        '
+                    fi
+                    if [ "$pvesail_cache_hit" -eq 0 ] && command -v smartctl >/dev/null 2>&1; then
+                        smartctl -H -A -i "$dev" 2>/dev/null | awk '
+                            function trim(v) { gsub(/^[ \t]+|[ \t]+$/, "", v); return v }
+                            function after_colon(v) { sub(/^[^:]*:/, "", v); return trim(v) }
+                            /^[ \t]*Device Model:/ { print "Model Number: " after_colon($0) }
+                            /^[ \t]*Model Number:/ { print "Model Number: " after_colon($0) }
+                            /^[ \t]*User Capacity:/ { v=after_colon($0); if (match(v, /\[[^]]+\]/)) print "Namespace 1 Size/Capacity: " substr(v, RSTART, RLENGTH) }
+                            /^[ \t]*SMART overall-health self-assessment test result:/ { print "Health: " after_colon($0) }
+                            /^[ \t]*SMART Health Status:/ { print "Health: " after_colon($0) }
+                            /^[ \t]*Critical Warning:/ { print "Critical Warning: " after_colon($0) }
+                            /^[ \t]*Temperature:/ { v=after_colon($0); sub(/ .*/, "", v); print "Temperature: " v }
+                            /^[ \t]*Available Spare:/ { print "Available Spare: " after_colon($0) }
+                            /^[ \t]*Available Spare Threshold:/ { print "Available Spare Threshold: " after_colon($0) }
+                            /^[ \t]*Percentage Used:/ { v=after_colon($0); sub(/%/, "", v); print "Percentage Used: " v }
+                            /^[ \t]*Data Units Read:/ { print "Data Units Read: " after_colon($0) }
+                            /^[ \t]*Data Units Written:/ { print "Data Units Written: " after_colon($0) }
+                            /^[ \t]*Power Cycles:/ { print "Power Cycles: " after_colon($0) }
+                            /^[ \t]*Power On Hours:/ { print "Power On Hours: " after_colon($0) }
+                            /^[ \t]*Unsafe Shutdowns:/ { print "Unsafe Shutdowns: " after_colon($0) }
+                            /^[ \t]*Media and Data Integrity Errors:/ { print "Media and Data Integrity Errors: " after_colon($0) }
+                            /^[ \t]*Error Information Log Entries:/ { print "Error Information Log Entries: " after_colon($0) }
+                            {
+                                line=$0
+                                gsub(/^[ \t]+|[ \t]+$/, "", line)
+                                n=split(line, col, /[ \t]+/)
+                                attr=col[2]
+                                raw=col[n]
+                                if (attr == "Temperature_Celsius" || attr == "Airflow_Temperature_Cel") print "Temperature: " raw
+                                if (attr == "Power_On_Hours") print "Power On Hours: " raw
+                                if (attr == "Power_Cycle_Count") print "Power Cycles: " raw
+                                if (attr == "Unsafe_Shutdown_Count") print "Unsafe Shutdowns: " raw
+                                if (attr == "Reallocated_Sector_Ct") print "Reallocated Sectors: " raw
+                                if (attr == "Current_Pending_Sector") print "Pending Sectors: " raw
+                                if (attr == "Offline_Uncorrectable") print "Uncorrectable Sectors: " raw
+                                if (attr == "UDMA_CRC_Error_Count") print "CRC Errors: " raw
+                            }
+                        '
+                    fi
+                    if command -v iostat >/dev/null 2>&1; then
+                        iostat -d -x -k 1 1 2>/dev/null | awk -v disk="$name" '$1 == disk { print }'
+                    fi
+                    printf "PVESAIL_DISK_END\n"
+                done
+            fi
+        @);
+        # PVESAIL_END_OVERVIEW

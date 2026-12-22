@@ -1,0 +1,56 @@
+<p align="center">
+  <img src="docs/brand/pvesail.svg" alt="PVESail 橙色帆船标志" width="128" height="128">
+</p>
+
+<h1 align="center">PVESail · 轻舟</h1>
+<p align="center"><strong>轻舟驭云，化繁为简。</strong><br>Sail through Proxmox VE management.</p>
+
+用中文交互菜单管理 Proxmox VE 9.x 节点。可以先用命令行排查 CPU、概要页和 LXC 模板下载问题，再按需配置软件源、硬件监控、核显直通或系统服务。
+
+[使用手册](docs/wiki/Home.md) · [命令速查](docs/wiki/CLI.md) · [备份与恢复](docs/wiki/Recovery.md) · [参与贡献](CONTRIBUTING.md) · [安全报告](SECURITY.md)
+
+**PVESail v0.1.0** 面向 PVE 9.x amd64 宿主机，使用 Rust 开发。当前处于开源准备阶段，尚未完成全部硬件场景验证。
+
+> [!WARNING]
+> 从 PVE Assist 切换前，请先备份节点并核对原工具的界面补丁、直通配置及服务。PVESail 使用独立的命令和状态目录，不会自动接管旧配置。详见[安装与更新](docs/wiki/Installation.md)。
+
+## 快速开始
+
+在 Linux amd64 构建机上准备稳定版 Rust、Cargo 和系统链接器。进入源码根目录，以普通用户执行以下命令。
+
+```sh
+cargo test --locked
+cargo build --release --locked
+./target/release/pvesail --version
+sha256sum target/release/pvesail
+```
+
+将 `target/release/pvesail` 复制到测试节点，在目标目录核对哈希。以 root 运行以下命令即可查看状态，无需先安装或打开菜单。
+
+```sh
+sha256sum ./pvesail
+./pvesail --diagnose-cpu
+./pvesail --diagnose-overview
+```
+
+需要交互功能时，先按[安装指南](docs/wiki/Installation.md)检查旧版本、备份并安装到 `/usr/local/bin/pvesail`。**启动菜单就可能修复 APT 源中的 Deb822 字段并初始化状态目录**。仅查看状态时请使用上面的诊断命令。运行 `pvesail --help` 可查看常用命令。
+
+## 能做什么
+
+| 任务 | 菜单 | 操作前须知 |
+| --- | --- | --- |
+| 查看主机、服务与虚拟机状态 | 10 → 1 | 报告可能包含节点信息 |
+| 调整概要页、温度、风扇、功耗与磁盘展示 | 3 | 修改 PVE 文件，可能重启管理服务 |
+| 配置 P-State、governor、EPP | 5、6 | 可用模式取决于处理器与内核驱动 |
+| 诊断或切换 LXC 下载镜像 | 7 → 9、7 → 8 | 切换镜像会修改模板下载配置 |
+| 换源与升级、调整订阅提示 | 1、2 | 选项 1 包含系统升级，选项 2 修改前端 |
+| 配置 IOMMU、VFIO、SR-IOV 和 VM 设备 | 4 | 可能影响启动与本地显示 |
+| 管理内核、网络、存储与共享 | 7、9、12、8 | 选项 8 会删除 local-lvm 薄池 |
+
+选项 **11** 会连续执行多项修改并自动确认部分操作。首次使用请逐项查看[菜单说明](docs/wiki/Operations.md)。变更前请准备独立备份与本地或带外控制台。卸载无法撤销系统升级或恢复已删除的卷。
+
+## 来源与许可
+
+本项目与 Proxmox Server Solutions GmbH、原 PVE Assist 作者均无隶属关系。原工具 PVE Assist v1.2.66 为闭源 Go 程序，本实现基于对公开分发的二进制和安装脚本的逆向分析整理。兼容性以实际测试为准。
+
+本项目原创代码采用 [MIT 许可](LICENSE)。构建会嵌入第三方驱动源码、固件和 Windows 工具，部分再分发权限尚待核实。公开源码或分发可执行文件前请阅读[第三方材料说明](THIRD_PARTY.md)与[发布清单](docs/RELEASE.md)。

@@ -1,0 +1,595 @@
+//! APT source inspection, repair, quarantine and one-key source switching.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
+
+use regex::Regex;
+
+use crate::app::{App, ERR_CANCELLED};
+use crate::util::{
+    backup_files, capture_file_snapshots, command_output, os_codename, patch_file_replace,
+    restore_file_snapshots, run_live, sha256_hex, write_file_atomic, write_state_event,
+};
+
+#[derive(Clone, Debug)]
+pub struct AptSourceEntry {
+    pub path: String,
+    pub line: i32,
+    pub uri: String,
+    pub suite: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct AptSourceProblem {
+    pub entry: AptSourceEntry,
+    pub reason: String,
+}
+
+pub fn repo_files() -> Vec<String> {
+    let mut out = Vec::new();
+    if Path::new("/etc/apt/sources.list").exists() {
+        out.push("/etc/apt/sources.list".to_string());
+    }
+    if let Ok(entries) = fs::read_dir("/etc/apt/sources.list.d") {
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".list") || name.ends_with(".sources") {
+                out.push(format!("/etc/apt/sources.list.d/{}", name));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+pub fn repair_malformed_deb822_source_text(text: &str) -> String {
+    let re = Regex::new(r"(?m)^\x{FEFF}?[ \t]*Component(?:[ \t]*:[ \t]*|[ \t]+)").unwrap();
+    re.replace_all(text, "Components: ").into_owned()
+}
+
+pub fn repair_malformed_deb822_sources(files: &[String]) -> Result<(), String> {
+    for f in files {
+        if !f.ends_with(".sources") {
+            continue;
+        }
+        let data = match fs::read(f) {
+            Ok(d) => d,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.to_string()),
+        };
+        let text = String::from_utf8_lossy(&data).into_owned();
+        let fixed = repair_malformed_deb822_source_text(&text);
+        if fixed != text {
+            fs::write(f, fixed.as_bytes()).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+pub fn should_quarantine_deb822_repo_source(path: &str) -> bool {
+    let base = Path::new(path)
+        .file_name()
+        .map(|s| s.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if !(base.contains("debian") || base.contains("proxmox") || base.contains("pve") || base.contains("ceph")) {
+        return false;
+    }
+    let text = match fs::read_to_string(path) {
+        Ok(t) => t.to_lowercase(),
+        Err(_) => return false,
+    };
+    let known = [
+        "deb.debian.org",
+        "security.debian.org",
+        "mirrors.ustc.edu.cn/debian",
+        "mirrors.tuna.tsinghua.edu.cn/debian",
+        "mirrors.nju.edu.cn/debian",
+        "mirrors.aliyun.com/debian",
+        "mirrors.cloud.tencent.com/debian",
+        "repo.huaweicloud.com/debian",
+        "mirrors.163.com/debian",
+        "enterprise.proxmox.com/debian/pve",
+        "download.proxmox.com/debian/pve",
+        "proxmox/debian/pve",
+        "download.proxmox.com/debian/ceph-",
+        "enterprise.proxmox.com/debian/ceph-",
+        "proxmox/debian/ceph-",
+    ];
+    known.iter().any(|k| text.contains(k))
+}
+
+pub fn quarantine_repo_file(path: &str) -> Result<String, String> {
+    let md = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if md.file_type().is_symlink() || !md.is_file() {
+        return Err(format!("拒绝隔离非普通文件：{}", path));
+    }
+    let data = fs::read(path).map_err(|e| e.to_string())?;
+    let hash = sha256_hex(&data);
+    let dir = "/var/lib/pvesail/quarantined-sources";
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let base = Path::new(path)
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let stamp = crate::util::now_stamp();
+    let mut dest = format!("{}/{}.{}", dir, base, stamp);
+    let mut n = 1;
+    while Path::new(&dest).exists() {
+        dest = format!("{}/{}.{}.{}", dir, base, stamp, n);
+        n += 1;
+    }
+    fs::rename(path, &dest).map_err(|e| e.to_string())?;
+    let manifest = Path::new(dir).join("manifest.tsv");
+    let line = format!("{}\t{}\t{}\n", path, hash, dest);
+    let mut content = fs::read_to_string(&manifest).unwrap_or_default();
+    content.push_str(&line);
+    let _ = fs::write(&manifest, content);
+    Ok(dest)
+}
+
+pub fn quarantine_known_deb822_repo_sources() -> Result<(), String> {
+    if let Ok(entries) = fs::read_dir("/etc/apt/sources.list.d") {
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if !name.ends_with(".sources") {
+                continue;
+            }
+            let path = e.path().to_string_lossy().into_owned();
+            if should_quarantine_deb822_repo_source(&path) {
+                quarantine_repo_file(&path)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn parse_list_apt_source(path: &str, text: &str) -> Vec<AptSourceEntry> {
+    let mut out = Vec::new();
+    for (i, raw) in text.split('\n').enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.is_empty() || (fields[0] != "deb" && fields[0] != "deb-src") {
+            continue;
+        }
+        let mut idx = 1;
+        if idx < fields.len() && fields[idx].starts_with('[') {
+            while idx < fields.len() && !fields[idx].ends_with(']') {
+                idx += 1;
+            }
+            idx += 1;
+        }
+        if idx + 1 >= fields.len() {
+            continue;
+        }
+        let uri = fields[idx].to_string();
+        let suite = fields[idx + 1].to_string();
+        out.push(AptSourceEntry {
+            path: path.to_string(),
+            line: (i + 1) as i32,
+            uri,
+            suite,
+        });
+    }
+    out
+}
+
+pub fn parse_deb822_apt_source(path: &str, text: &str) -> Vec<AptSourceEntry> {
+    let mut out = Vec::new();
+    let mut block: Vec<(usize, String)> = Vec::new();
+    let mut blocks: Vec<Vec<(usize, String)>> = Vec::new();
+    for (i, raw) in text.split('\n').enumerate() {
+        let line = raw.trim();
+        if line.is_empty() {
+            if !block.is_empty() {
+                blocks.push(std::mem::take(&mut block));
+            }
+            continue;
+        }
+        if line.starts_with('#') {
+            continue;
+        }
+        block.push((i + 1, line.to_string()));
+    }
+    if !block.is_empty() {
+        blocks.push(block);
+    }
+    for blk in blocks {
+        let mut types = String::new();
+        let mut uris: Vec<String> = Vec::new();
+        let mut suites: Vec<String> = Vec::new();
+        let mut enabled = true;
+        let mut start_line = blk.first().map(|(l, _)| *l).unwrap_or(1);
+        for (ln, line) in &blk {
+            if let Some((k, v)) = line.split_once(':') {
+                let key = k.trim().to_lowercase();
+                let val = v.trim();
+                match key.as_str() {
+                    "types" => {
+                        types = val.to_lowercase();
+                        start_line = *ln;
+                    }
+                    "uris" => uris = val.split_whitespace().map(|s| s.to_string()).collect(),
+                    "suites" => suites = val.split_whitespace().map(|s| s.to_string()).collect(),
+                    "enabled" => enabled = !val.eq_ignore_ascii_case("no"),
+                    _ => {}
+                }
+            }
+        }
+        if !enabled || types.is_empty() || uris.is_empty() || suites.is_empty() {
+            continue;
+        }
+        if !types.contains("deb") || types.contains("deb-src") && !types.contains("deb ") && types != "deb" && !types.contains("deb,") {
+            // only consider binary deb entries; continue anyway if it contains deb
+        }
+        for uri in &uris {
+            for suite in &suites {
+                out.push(AptSourceEntry {
+                    path: path.to_string(),
+                    line: start_line as i32,
+                    uri: uri.clone(),
+                    suite: suite.clone(),
+                });
+            }
+        }
+    }
+    out
+}
+
+pub fn apt_source_problem_reason(e: &AptSourceEntry, codename: &str) -> String {
+    if e.uri.is_empty() || e.suite.is_empty() {
+        return "缺少 URIs 或 Suites/发行代号".to_string();
+    }
+    if !(e.uri.starts_with("http://") || e.uri.starts_with("https://")) {
+        return "URI 无效或不是 HTTP(S) 仓库".to_string();
+    }
+    if !e.uri.contains("mirrors.ustc.edu.cn") {
+        return "这不是中科大镜像仓库地址；应使用 mirrors.ustc.edu.cn".to_string();
+    }
+    let base = e
+        .suite
+        .trim_end_matches("-updates")
+        .trim_end_matches("-security")
+        .trim_end_matches("-backports");
+    if base != codename {
+        return format!("PVE 9 管理源使用了不兼容的发行代号 {:?}", e.suite);
+    }
+    String::new()
+}
+
+pub fn inspect_apt_source_files(
+    files: &[String],
+    codename: &str,
+) -> Result<Vec<AptSourceProblem>, String> {
+    let mut problems = Vec::new();
+    for f in files {
+        let data = match fs::read(f) {
+            Ok(d) => d,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.to_string()),
+        };
+        let text = String::from_utf8_lossy(&data).into_owned();
+        let entries = if f.ends_with(".sources") {
+            parse_deb822_apt_source(f, &text)
+        } else {
+            parse_list_apt_source(f, &text)
+        };
+        for e in entries {
+            let reason = apt_source_problem_reason(&e, codename);
+            if !reason.is_empty() {
+                problems.push(AptSourceProblem { entry: e, reason });
+            }
+        }
+    }
+    problems.sort_by(|a, b| {
+        a.entry
+            .path
+            .cmp(&b.entry.path)
+            .then(a.entry.line.cmp(&b.entry.line))
+    });
+    Ok(problems)
+}
+
+pub fn managed_apt_source_uri(uri: &str) -> bool {
+    let hosts = [
+        "debian",
+        "proxmox",
+        "pve",
+        "ceph",
+        "mirrors.aliyun.com",
+        "mirrors.nju.edu.cn",
+        "security.debian.org",
+        "mirrors.ustc.edu.cn",
+        "download.proxmox.com",
+        "repo.huaweicloud.com",
+        "enterprise.proxmox.com",
+        "mirrors.cloud.tencent.com",
+        "mirrors.tuna.tsinghua.edu.cn",
+    ];
+    let lower = uri.to_lowercase();
+    hosts.iter().any(|h| lower.contains(h))
+}
+
+pub fn apt_source_problem_files(problems: &[AptSourceProblem]) -> Vec<String> {
+    let mut set = BTreeSet::new();
+    for p in problems {
+        set.insert(p.entry.path.clone());
+    }
+    set.into_iter().collect()
+}
+
+pub fn format_apt_source_entries(entries: &[AptSourceEntry]) -> String {
+    if entries.is_empty() {
+        return "（无启用源）".to_string();
+    }
+    entries
+        .iter()
+        .map(|e| format!("{}:{}  {}  {}", e.path, e.line, e.uri, e.suite))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn format_apt_source_problems(problems: &[AptSourceProblem]) -> String {
+    problems
+        .iter()
+        .map(|p| {
+            format!(
+                "{}:{}  {}  {}\n  原因：{}",
+                p.entry.path, p.entry.line, p.entry.uri, p.entry.suite, p.reason
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn migrate_legacy_quarantined_repo_copies() -> Result<(), String> {
+    let dir = Path::new("/etc/apt/sources.list.d");
+    let entries = match fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(_) => return Ok(()),
+    };
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.contains(".disabled-by-pvesail") {
+            let path = e.path().to_string_lossy().into_owned();
+            let _ = quarantine_repo_file(&path);
+        }
+    }
+    Ok(())
+}
+
+pub fn disable_matching_repos(pattern: &str, skip: &[String]) -> Result<(), String> {
+    let re = Regex::new(pattern).map_err(|e| e.to_string())?;
+    let files = repo_files();
+    let enabled_re = Regex::new(r"(?m)^Enabled:\s*\S+\s*$").unwrap();
+    let comp_re = Regex::new(r"(?m)^(Components:[^\n]*\n)").unwrap();
+    let deb_re = Regex::new(r"^\s*deb\s+").unwrap();
+    for f in files {
+        if skip.iter().any(|s| s == &f) {
+            continue;
+        }
+        let text = match fs::read_to_string(&f) {
+            Ok(t) => t,
+            Err(_) => continue,
+        };
+        if !re.is_match(&text) {
+            continue;
+        }
+        let new_text = if f.ends_with(".sources") {
+            if Regex::new(r"(?m)^Enabled:").unwrap().is_match(&text) {
+                enabled_re.replace_all(&text, "Enabled: no").into_owned()
+            } else {
+                comp_re.replace_all(&text, "$1Enabled: no\n").into_owned()
+            }
+        } else {
+            let lines: Vec<String> = text
+                .split('\n')
+                .map(|line| {
+                    if deb_re.is_match(line) && re.is_match(line) {
+                        format!("# {}", line)
+                    } else {
+                        line.to_string()
+                    }
+                })
+                .collect();
+            lines.join("\n")
+        };
+        if new_text != text {
+            fs::write(&f, new_text).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+pub fn write_no_sub_repo() -> Result<(), String> {
+    let codename = os_codename();
+    let content = format!(
+        "Types: deb\nURIs: https://mirrors.ustc.edu.cn/proxmox/debian/pve\nSuites: {}\nComponents: pve-no-subscription\nSigned-By: /usr/share/keyrings/proxmox-archive-keyring.gpg\n",
+        codename
+    );
+    write_file_atomic(
+        "/etc/apt/sources.list.d/proxmox.sources",
+        content.as_bytes(),
+        0o644,
+    )
+}
+
+pub fn write_debian_ustc_repo() -> Result<(), String> {
+    let codename = os_codename();
+    if codename != "trixie" {
+        return Err(format!(
+            "PVE9/Debian trixie required, current codename: {}",
+            codename
+        ));
+    }
+    let content = format!(
+        "deb https://mirrors.ustc.edu.cn/debian/ trixie main contrib [trusted=yes]\ndeb https://mirrors.ustc.edu.cn/debian/ trixie-updates main contrib [trusted=yes]\ndeb https://mirrors.ustc.edu.cn/debian/ trixie-backports main contrib [trusted=yes]\ndeb https://mirrors.ustc.edu.cn/debian-security trixie-security main contrib [trusted=yes]\ndeb-src https://mirrors.ustc.edu.cn/debian/ trixie main contrib [trusted=yes]\ndeb-src https://mirrors.ustc.edu.cn/debian/ trixie-updates main contrib [trusted=yes]\ndeb-src https://mirrors.ustc.edu.cn/debian/ trixie-backports main contrib [trusted=yes]\ndeb-src https://mirrors.ustc.edu.cn/debian-security trixie-security main contrib [trusted=yes]\n"
+    );
+    write_file_atomic("/etc/apt/sources.list", content.as_bytes(), 0o644)
+}
+
+pub fn write_ceph_ustc_repo() -> Result<(), String> {
+    let ver = command_output("pveversion", &["-v"]);
+    let ceph_release = if ver.contains("ceph 18.") { "reef" } else { "squid" };
+    let codename = os_codename();
+    let content = format!(
+        "Types: deb\nURIs: https://mirrors.ustc.edu.cn/proxmox/debian/ceph-{}\nSuites: {}\nComponents: no-subscription\nSigned-By: /usr/share/keyrings/proxmox-archive-keyring.gpg\n",
+        ceph_release, codename
+    );
+    write_file_atomic(
+        "/etc/apt/sources.list.d/ceph.sources",
+        content.as_bytes(),
+        0o644,
+    )?;
+    disable_matching_repos(
+        r"(download\.proxmox\.com/debian/ceph-|enterprise\.proxmox\.com/debian/ceph-|proxmox/debian/ceph-)",
+        &["/etc/apt/sources.list.d/ceph.sources".to_string()],
+    )
+}
+
+pub fn write_dns(servers: &[String]) -> Result<(), String> {
+    let mut content = String::from("# Generated by PVESail\n");
+    for s in servers {
+        content.push_str(&format!("nameserver {}\n", s));
+    }
+    write_file_atomic("/etc/resolv.conf", content.as_bytes(), 0o644)
+}
+
+pub fn sources_status() -> String {
+    let mut out = format!("DNS:\n{}\n", fs::read_to_string("/etc/resolv.conf").unwrap_or_default());
+    for f in repo_files() {
+        let text = fs::read_to_string(&f).unwrap_or_default();
+        out.push_str(&format!("\n===== {} =====\n{}", f, text));
+    }
+    let patch = command_output(
+        "grep",
+        &[
+            "-n",
+            "download.proxmox.com\\|mirrors.ustc.edu.cn",
+            "/usr/share/perl5/PVE/APLInfo.pm",
+        ],
+    );
+    out.push_str(&format!("\nPVE container template URL patch:\n{}\n", patch));
+    out
+}
+
+impl App {
+    pub fn sources_one_key(&mut self) -> Result<(), String> {
+        if !self.confirm("将执行：DNS、中科大 PVE/Debian/Ceph 源、dpkg --configure -a、apt update、apt dist-upgrade -y。该操作可能升级内核和 PVE 组件。完成后可单独选择 LXC 模板换源。继续？") {
+            return Err(ERR_CANCELLED.to_string());
+        }
+        let mut files = repo_files();
+        files.push("/etc/resolv.conf".to_string());
+        files.push("/usr/share/perl5/PVE/CLI/pveceph.pm".to_string());
+        if let Err(e) = backup_files("sources", &files) {
+            return Err(format!("备份软件源失败：{}", e));
+        }
+        let managed = vec![
+            "/etc/apt/sources.list.d/proxmox.sources".to_string(),
+            "/etc/apt/sources.list.d/ceph.sources".to_string(),
+        ];
+        let managed_snaps = capture_file_snapshots(&managed)?;
+        let res = (|| -> Result<(), String> {
+            if let Err(e) = migrate_legacy_quarantined_repo_copies() {
+                return Err(format!("迁移旧软件源隔离副本失败：{}", e));
+            }
+            if let Err(e) = write_dns(&[
+                "223.5.5.5".to_string(),
+                "8.8.8.8".to_string(),
+                "1.1.1.1".to_string(),
+            ]) {
+                return Err(format!("写入 DNS 失败：{}", e));
+            }
+            let _ = repair_malformed_deb822_sources(&repo_files());
+            let codename = os_codename();
+            let problems = inspect_apt_source_files(&repo_files(), &codename)
+                .map_err(|e| format!("检查启用的软件源失败：{}", e))?;
+            if !problems.is_empty() {
+                self.show_text("发现明显错误的软件源", &format_apt_source_problems(&problems));
+                if !self.confirm("以上软件源会阻止 apt update。将完整文件隔离到 PVESail 备份目录并继续？") {
+                    return Err("已取消：必须先处理明显错误的软件源".to_string());
+                }
+                for f in apt_source_problem_files(&problems) {
+                    quarantine_repo_file(&f).map_err(|e| format!("隔离错误软件源 {} 失败：{}", f, e))?;
+                }
+            }
+            quarantine_known_deb822_repo_sources()?;
+            disable_matching_repos(
+                r"enterprise\.proxmox\.com/debian/pve",
+                &[],
+            )?;
+            write_no_sub_repo()?;
+            disable_matching_repos(
+                r"(download\.proxmox\.com/debian/pve|proxmox/debian/pve)",
+                &["/etc/apt/sources.list.d/proxmox.sources".to_string()],
+            )?;
+            write_debian_ustc_repo()?;
+            disable_matching_repos(
+                r"(deb\.debian\.org|security\.debian\.org|mirrors\.ustc\.edu\.cn/debian|mirrors\.tuna\.tsinghua\.edu\.cn/debian|mirrors\.nju\.edu\.cn/debian|mirrors\.aliyun\.com/debian|mirrors\.cloud\.tencent\.com/debian|repo\.huaweicloud\.com/debian|mirrors\.163\.com/debian)",
+                &["/etc/apt/sources.list".to_string()],
+            )?;
+            write_ceph_ustc_repo()?;
+            let _ = patch_file_replace(
+                "/usr/share/perl5/PVE/CLI/pveceph.pm",
+                "http://download.proxmox.com",
+                "https://mirrors.ustc.edu.cn/proxmox",
+            );
+            // Final re-check
+            let codename = os_codename();
+            let problems = inspect_apt_source_files(&repo_files(), &codename)
+                .map_err(|e| format!("复核最终软件源失败：{}", e))?;
+            if !problems.is_empty() {
+                return Err(format!(
+                    "最终软件源仍有错误，拒绝运行 apt：\n{}",
+                    format_apt_source_problems(&problems)
+                ));
+            }
+            // Third-party sources warning
+            let mut third_party: Vec<AptSourceEntry> = Vec::new();
+            let mut enabled_all: Vec<AptSourceEntry> = Vec::new();
+            for f in repo_files() {
+                let text = fs::read_to_string(&f).unwrap_or_default();
+                let entries = if f.ends_with(".sources") {
+                    parse_deb822_apt_source(&f, &text)
+                } else {
+                    parse_list_apt_source(&f, &text)
+                };
+                for e in entries {
+                    if !managed_apt_source_uri(&e.uri) {
+                        third_party.push(e.clone());
+                    }
+                    enabled_all.push(e);
+                }
+            }
+            if !third_party.is_empty() {
+                self.show_text("将保留的第三方软件源", &format_apt_source_entries(&third_party));
+                if !self.confirm("这些第三方源不由 PVESail 修改或担保。确认保留并继续 apt update？") {
+                    return Err("已取消：未确认保留第三方软件源".to_string());
+                }
+            }
+            self.show_text("APT 最终启用源", &format_apt_source_entries(&enabled_all));
+            run_live("dpkg", &["--configure", "-a"], &[])?;
+            run_live("apt-get", &["update"], &[])?;
+            run_live(
+                "apt-get",
+                &["dist-upgrade", "-y"],
+                &[("DEBIAN_FRONTEND", "noninteractive")],
+            )?;
+            write_state_event("sources-one-key-ustc-pve9", "no-backup");
+            println!("系统换源和升级已完成。");
+            let _ = self.offer_lxc_after_upgrade();
+            Ok(())
+        })();
+        if res.is_err() {
+            let _ = restore_file_snapshots(&managed_snaps);
+        }
+        res
+    }
+}
+
+pub fn sources_one_key(a: &mut App) -> Result<(), String> {
+    a.sources_one_key()
+}
