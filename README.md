@@ -7,7 +7,7 @@
 
 用中文交互菜单管理 Proxmox VE 9.x 节点。可以先用命令行排查 CPU、概要页和 LXC 模板下载问题，再按需配置软件源、硬件监控、核显直通或系统服务。
 
-[项目官网](https://pvesail.margrop.net/) · [安装统计](https://pvesail-telemetry.margrop.net/) · [使用手册](docs/wiki/Home.md) · [命令速查](docs/wiki/CLI.md) · [备份与恢复](docs/wiki/Recovery.md) · [参与贡献](CONTRIBUTING.md) · [安全报告](SECURITY.md)
+[项目官网](https://pvesail.margrop.net/) · [安装统计](https://pvesail-telemetry.margrop.net/) · [使用手册](docs/wiki/Home.md) · [实机图解](docs/wiki/Guide.md) · [命令速查](docs/wiki/CLI.md) · [备份与恢复](docs/wiki/Recovery.md) · [参与贡献](CONTRIBUTING.md) · [安全报告](SECURITY.md)
 
 **PVESail v0.1.0** 面向 PVE 9.x amd64 与 arm64 宿主机，使用 Rust 开发。arm64 需 PVE 9.2+，目前主要面向 NVIDIA Grace 等 UEFI ARMv9 平台；Intel 核显直通、SR-IOV 等流程仅支持 amd64。当前为早期版本，尚未完成全部硬件场景验证。
 
