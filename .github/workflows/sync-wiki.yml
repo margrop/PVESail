@@ -44,21 +44,33 @@ jobs:
 
           def rewrite(match):
               prefix, target, suffix = match.groups()
-              if not target.startswith('..'):
+              if target.startswith(('http://', 'https://', 'mailto:', '#', '/')):
                   return match.group(0)
               if '#' in target:
                   rel_path, anchor = target.split('#', 1)
                   frag = '#' + anchor
               else:
                   rel_path, frag = target, ''
-              resolved = posixpath.normpath(posixpath.join('docs/wiki', rel_path))
-              if resolved.startswith('..'):
-                  return match.group(0)
-              if prefix.startswith('!'):
-                  url = f'https://raw.githubusercontent.com/{repo}/main/{resolved}{frag}'
-              else:
-                  url = f'https://github.com/{repo}/blob/main/{resolved}{frag}'
-              return f'{prefix}{url}{suffix}'
+
+              # 1) 指向主仓库上级目录的相对链接转换为 GitHub 完整链接
+              if rel_path.startswith('..'):
+                  resolved = posixpath.normpath(posixpath.join('docs/wiki', rel_path))
+                  if resolved.startswith('..'):
+                      return match.group(0)
+                  if prefix.startswith('!'):
+                      url = f'https://raw.githubusercontent.com/{repo}/main/{resolved}{frag}'
+                  else:
+                      url = f'https://github.com/{repo}/blob/main/{resolved}{frag}'
+                  return f'{prefix}{url}{suffix}'
+
+              # 2) Wiki 内部页面链接去掉 .md 后缀，避免点开进入原始文件视图
+              if not prefix.startswith('!'):
+                  clean_path = rel_path[2:] if rel_path.startswith('./') else rel_path
+                  if clean_path.endswith('.md') and '/' not in clean_path:
+                      page = clean_path[:-3]
+                      return f'{prefix}{page}{frag}{suffix}'
+
+              return match.group(0)
 
           for md_path in sorted(glob.glob(os.path.join(wiki_dir, '*.md'))):
               with open(md_path, 'r', encoding='utf-8') as f:
