@@ -246,16 +246,15 @@ pub fn apt_source_problem_reason(e: &AptSourceEntry, codename: &str) -> String {
     if !(e.uri.starts_with("http://") || e.uri.starts_with("https://")) {
         return "URI 无效或不是 HTTP(S) 仓库".to_string();
     }
-    if !e.uri.contains("mirrors.ustc.edu.cn") {
-        return "这不是中科大镜像仓库地址；应使用 mirrors.ustc.edu.cn".to_string();
-    }
-    let base = e
-        .suite
-        .trim_end_matches("-updates")
-        .trim_end_matches("-security")
-        .trim_end_matches("-backports");
-    if base != codename {
-        return format!("PVE 9 管理源使用了不兼容的发行代号 {:?}", e.suite);
+    if managed_apt_source_uri(&e.uri) {
+        let base = e
+            .suite
+            .trim_end_matches("-updates")
+            .trim_end_matches("-security")
+            .trim_end_matches("-backports");
+        if base != codename {
+            return format!("PVE 9 管理源使用了不兼容的发行代号 {:?}", e.suite);
+        }
     }
     String::new()
 }
@@ -294,23 +293,43 @@ pub fn inspect_apt_source_files(
 }
 
 pub fn managed_apt_source_uri(uri: &str) -> bool {
-    let hosts = [
-        "debian",
-        "proxmox",
-        "pve",
-        "ceph",
+    let lower = uri.to_lowercase();
+    let rest = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))
+        .unwrap_or("");
+    let (host_port, path) = match rest.split_once('/') {
+        Some((h, p)) => (h, p),
+        None => (rest, ""),
+    };
+    let host = host_port.split(':').next().unwrap_or("");
+    if matches!(
+        host,
+        "deb.debian.org"
+            | "ftp.debian.org"
+            | "security.debian.org"
+            | "download.proxmox.com"
+            | "enterprise.proxmox.com"
+    ) || host.ends_with(".debian.org")
+        || host.ends_with(".proxmox.com")
+    {
+        return true;
+    }
+    let mirror_hosts = [
+        "mirrors.ustc.edu.cn",
+        "mirrors.tuna.tsinghua.edu.cn",
         "mirrors.aliyun.com",
         "mirrors.nju.edu.cn",
-        "security.debian.org",
-        "mirrors.ustc.edu.cn",
-        "download.proxmox.com",
-        "repo.huaweicloud.com",
-        "enterprise.proxmox.com",
         "mirrors.cloud.tencent.com",
-        "mirrors.tuna.tsinghua.edu.cn",
+        "repo.huaweicloud.com",
+        "mirrors.163.com",
     ];
-    let lower = uri.to_lowercase();
-    hosts.iter().any(|h| lower.contains(h))
+    if mirror_hosts.contains(&host) {
+        return path.starts_with("debian")
+            || path.starts_with("proxmox")
+            || path.starts_with("ceph");
+    }
+    false
 }
 
 pub fn apt_source_problem_files(problems: &[AptSourceProblem]) -> Vec<String> {
@@ -496,14 +515,21 @@ impl App {
         let mut files = repo_files();
         files.push("/etc/resolv.conf".to_string());
         files.push("/usr/share/perl5/PVE/CLI/pveceph.pm".to_string());
-        if let Err(e) = backup_files("sources", &files) {
-            return Err(format!("备份软件源失败：{}", e));
+        let backup_dir = match backup_files("sources", &files) {
+            Ok(b) => b,
+            Err(e) => return Err(format!("备份软件源失败：{}", e)),
+        };
+        let mut rollback_targets = files.clone();
+        for extra in [
+            "/etc/apt/sources.list",
+            "/etc/apt/sources.list.d/proxmox.sources",
+            "/etc/apt/sources.list.d/ceph.sources",
+        ] {
+            if !rollback_targets.iter().any(|p| p == extra) {
+                rollback_targets.push(extra.to_string());
+            }
         }
-        let managed = vec![
-            "/etc/apt/sources.list.d/proxmox.sources".to_string(),
-            "/etc/apt/sources.list.d/ceph.sources".to_string(),
-        ];
-        let managed_snaps = capture_file_snapshots(&managed)?;
+        let managed_snaps = capture_file_snapshots(&rollback_targets)?;
         let res = (|| -> Result<(), String> {
             if let Err(e) = migrate_legacy_quarantined_repo_copies() {
                 return Err(format!("迁移旧软件源隔离副本失败：{}", e));
@@ -594,9 +620,11 @@ impl App {
                 &["dist-upgrade", "-y"],
                 &[("DEBIAN_FRONTEND", "noninteractive")],
             )?;
-            write_state_event("sources-one-key-ustc-pve9", "no-backup");
+            write_state_event("sources-one-key-ustc-pve9", &backup_dir);
             println!("系统换源和升级已完成。");
-            let _ = self.offer_lxc_after_upgrade();
+            if !self.auto_confirm {
+                let _ = self.offer_lxc_after_upgrade();
+            }
             Ok(())
         })();
         if res.is_err() {

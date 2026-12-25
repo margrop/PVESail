@@ -374,6 +374,33 @@ mod tests {
     }
 
     #[test]
+    fn apt_problem_check_preserves_valid_third_party_repos() {
+        let docker = apt::AptSourceEntry {
+            path: "/etc/apt/sources.list.d/docker.sources".to_string(),
+            line: 1,
+            uri: "https://download.docker.com/linux/debian".to_string(),
+            suite: "bookworm".to_string(),
+        };
+        assert!(apt::apt_source_problem_reason(&docker, "trixie").is_empty());
+
+        let old_debian = apt::AptSourceEntry {
+            path: "/etc/apt/sources.list".to_string(),
+            line: 1,
+            uri: "https://deb.debian.org/debian".to_string(),
+            suite: "bookworm".to_string(),
+        };
+        assert!(!apt::apt_source_problem_reason(&old_debian, "trixie").is_empty());
+
+        let bad_uri = apt::AptSourceEntry {
+            path: "/etc/apt/sources.list".to_string(),
+            line: 1,
+            uri: "ftp://example.com/debian".to_string(),
+            suite: "trixie".to_string(),
+        };
+        assert!(!apt::apt_source_problem_reason(&bad_uri, "trixie").is_empty());
+    }
+
+    #[test]
     fn debian_ustc_sources_list_is_valid_and_keeps_gpg() {
         let text = apt::debian_ustc_sources_list("trixie").unwrap();
         assert!(!text.contains("[trusted=yes]"));

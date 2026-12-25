@@ -115,10 +115,6 @@ impl App {
     pub fn run(&mut self) -> Result<(), String> {
         require_root()?;
         require_pve9()?;
-        let files = crate::apt::repo_files();
-        if let Err(e) = crate::apt::repair_malformed_deb822_sources(&files) {
-            return Err(format!("修复 Deb822 软件源失败：{}", e));
-        }
         crate::util::init_state()?;
         loop {
             self.header(
