@@ -103,6 +103,35 @@ pub fn kernel_remove_menu(a: &mut App) -> Result<(), String> {
     if pkg.contains(&running) {
         return Err(format!("拒绝删除当前运行内核：{}", running));
     }
+    if pkg.starts_with("pve-kernel-") || pkg.starts_with("proxmox-kernel-") {
+        // Reject meta-packages (no full kernel version like 6.x.y-z-pve) and guard remaining kernels.
+        let has_version = pkg.ends_with("-pve") || pkg.ends_with("-pve-signed");
+        if !has_version {
+            return Err(format!(
+                "拒绝卸载内核元包 {}（卸载元包可能连带移除 proxmox-ve）",
+                pkg
+            ));
+        }
+        let pinned = command_output("proxmox-boot-tool", &["kernel", "list"]);
+        if pinned.lines().any(|l| {
+            let t = l.trim();
+            t.contains("pinned") && pkg.contains(t.split_whitespace().next().unwrap_or(""))
+        }) {
+            return Err(format!("拒绝删除已被 proxmox-boot-tool 固定的内核包：{}", pkg));
+        }
+        let other_kernels = installed
+            .lines()
+            .filter_map(|l| l.split_whitespace().next())
+            .filter(|name| {
+                *name != pkg
+                    && (name.ends_with("-pve") || name.ends_with("-pve-signed"))
+                    && (name.starts_with("pve-kernel-") || name.starts_with("proxmox-kernel-"))
+            })
+            .count();
+        if other_kernels == 0 {
+            return Err("卸载后将没有任何剩余可用内核，已拒绝执行".to_string());
+        }
+    }
     if !a.confirm(&format!("将卸载软件包：{}。继续？", pkg)) {
         return Ok(());
     }
@@ -150,7 +179,8 @@ pub fn kernel_pin_menu(a: &mut App) -> Result<(), String> {
         if !a.confirm("确认取消固定启动内核？") {
             return Err(ERR_CANCELLED.to_string());
         }
-        run_live("proxmox-boot-tool", &["kernel", "unpin"], &[])
+        run_live("proxmox-boot-tool", &["kernel", "unpin"], &[])?;
+        run_live("proxmox-boot-tool", &["refresh"], &[])
     } else {
         if !valid_kernel_pin_version(&input) {
             return Err(format!("无效的内核版本格式：{}", input));
@@ -158,7 +188,8 @@ pub fn kernel_pin_menu(a: &mut App) -> Result<(), String> {
         if !a.confirm(&format!("确认固定启动内核为 {}？", input)) {
             return Err(ERR_CANCELLED.to_string());
         }
-        run_live("proxmox-boot-tool", &["kernel", "pin", &input], &[])
+        run_live("proxmox-boot-tool", &["kernel", "pin", &input], &[])?;
+        run_live("proxmox-boot-tool", &["refresh"], &[])
     }
 }
 
@@ -234,7 +265,7 @@ pub fn patch_grub_args(path: &str, words: &[&str]) -> Result<(), String> {
                 format!("GRUB_CMDLINE_LINUX_DEFAULT=\"{}\"", parts.join(" "))
             })
             .into_owned();
-        fs::write(path, new_text).map_err(|e| e.to_string())?;
+        write_file_atomic(path, new_text.as_bytes(), 0o644)?;
     } else {
         let mut text = text;
         if !text.ends_with('\n') {
@@ -244,7 +275,7 @@ pub fn patch_grub_args(path: &str, words: &[&str]) -> Result<(), String> {
             "GRUB_CMDLINE_LINUX_DEFAULT=\"{}\"\n",
             words.join(" ")
         ));
-        fs::write(path, text).map_err(|e| e.to_string())?;
+        write_file_atomic(path, text.as_bytes(), 0o644)?;
     }
     Ok(())
 }
@@ -259,7 +290,7 @@ pub fn set_grub_kernel_args(path: &str, args: &str) -> Result<(), String> {
     } else {
         format!("{}\nGRUB_CMDLINE_LINUX_DEFAULT=\"{}\"\n", text.trim_end_matches('\n'), args)
     };
-    fs::write(path, new_text).map_err(|e| e.to_string())
+    write_file_atomic(path, new_text.as_bytes(), 0o644)
 }
 
 pub fn add_words_to_file(path: &str, words: &[&str]) -> Result<(), String> {
@@ -275,13 +306,13 @@ pub fn add_words_to_file(path: &str, words: &[&str]) -> Result<(), String> {
         }
     }
     let content = format!("{}\n", parts.join(" "));
-    fs::write(path, content).map_err(|e| e.to_string())
+    write_file_atomic(path, content.as_bytes(), 0o644)
 }
 
 #[allow(dead_code)]
 pub fn set_kernel_cmdline_args(path: &str, args: &str) -> Result<(), String> {
     let content = format!("{}\n", args.trim());
-    fs::write(path, content).map_err(|e| e.to_string())
+    write_file_atomic(path, content.as_bytes(), 0o644)
 }
 
 #[allow(dead_code)]
@@ -300,20 +331,64 @@ pub fn remove_kernel_arg(arg: &str) -> Result<(), String> {
                     format!("GRUB_CMDLINE_LINUX_DEFAULT=\"{}\"", parts.join(" "))
                 })
                 .into_owned();
-            fs::write(grub, new_text).map_err(|e| e.to_string())?;
+            write_file_atomic(grub, new_text.as_bytes(), 0o644)?;
         }
     }
     let cmdline = "/etc/kernel/cmdline";
     if Path::new(cmdline).exists() {
         let text = fs::read_to_string(cmdline).map_err(|e| e.to_string())?;
         let parts: Vec<&str> = text.split_whitespace().filter(|w| *w != arg).collect();
-        fs::write(cmdline, format!("{}\n", parts.join(" "))).map_err(|e| e.to_string())?;
+        write_file_atomic(cmdline, format!("{}\n", parts.join(" ")).as_bytes(), 0o644)?;
     }
     refresh_configured_bootloaders()
 }
 
+pub fn predictable_iface_references_in_interfaces(text: &str) -> Vec<String> {
+    let re = Regex::new(r"\b(?:enp|ens|eno|enx|wl[psox])[0-9A-Za-z._:-]+\b").unwrap();
+    let mut hits = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if re.is_match(trimmed) {
+            hits.push(trimmed.to_string());
+        }
+    }
+    hits
+}
+
 pub fn disable_predictable_names(a: &mut App) -> Result<(), String> {
-    if !a.confirm("将写入 net.ifnames=0 biosdevname=0，重启后网卡名可能变化。请确认有本地控制台。继续？") {
+    let mut iface_hits = Vec::new();
+    if let Ok(text) = fs::read_to_string("/etc/network/interfaces") {
+        for h in predictable_iface_references_in_interfaces(&text) {
+            iface_hits.push(format!("/etc/network/interfaces: {}", h));
+        }
+    }
+    if let Ok(entries) = fs::read_dir("/etc/network/interfaces.d") {
+        for e in entries.flatten() {
+            if let Ok(text) = fs::read_to_string(e.path()) {
+                for h in predictable_iface_references_in_interfaces(&text) {
+                    iface_hits.push(format!("{}: {}", e.path().to_string_lossy(), h));
+                }
+            }
+        }
+    }
+    if !iface_hits.is_empty() {
+        a.show_text(
+            "警告：检测到可预测网卡名引用（重启后极易失联）",
+            &format!(
+                "以下网络配置直接引用了 enp*/ens*/eno*/enx* 网卡名：\n{}\n\n\
+                 写入 net.ifnames=0 biosdevname=0 后网卡将变为 eth0~ethN，若未同步修改上述配置，重启后节点将彻底断网。",
+                iface_hits.join("\n")
+            ),
+        );
+        if a.prompt("确认已备妥本地/带外控制台并继续请输入 I_HAVE_CONSOLE（其他任意输入取消）")
+            != "I_HAVE_CONSOLE"
+        {
+            return Err(ERR_CANCELLED.to_string());
+        }
+    } else if !a.confirm("将写入 net.ifnames=0 biosdevname=0，重启后网卡名可能变化。请确认有本地控制台。继续？") {
         return Err(ERR_CANCELLED.to_string());
     }
     let mut files: Vec<String> = Vec::new();
@@ -399,8 +474,12 @@ pub fn source_backup_target(name: &str) -> Option<String> {
         "sources.list" => Some("/etc/apt/sources.list".to_string()),
         "APLInfo.pm" => Some("/usr/share/perl5/PVE/APLInfo.pm".to_string()),
         "pveceph.pm" => Some("/usr/share/perl5/PVE/CLI/pveceph.pm".to_string()),
-        "proxmox.sources" => Some("/etc/apt/sources.list.d/proxmox.sources".to_string()),
-        "ceph.sources" => Some("/etc/apt/sources.list.d/ceph.sources".to_string()),
+        other if (other.ends_with(".sources") || other.ends_with(".list"))
+            && !other.contains('/')
+            && !other.contains("..") =>
+        {
+            Some(format!("/etc/apt/sources.list.d/{}", other))
+        }
         _ => None,
     }
 }
@@ -476,8 +555,11 @@ pub fn latest_boot_backup_at() -> Option<String> {
                 continue;
             }
             let name = e.file_name().to_string_lossy().into_owned();
-            if name.contains("pre-restore")
-                || name.contains("amd-gpu")
+            // Exclude pre-restore snapshots so consecutive restores never loop onto themselves.
+            if name.contains("pre-restore") {
+                continue;
+            }
+            if name.contains("amd-gpu")
                 || name.ends_with("-iommu-base")
                 || name.ends_with("-whole-gpu")
                 || (name.contains("passthrough") && !name.contains("vm-transaction"))
@@ -554,7 +636,15 @@ pub fn read_boot_backup(dir: &str) -> Result<Vec<FileSnapshot>, String> {
 
 pub fn restore_boot_snapshots(dir: &str) -> Result<(), String> {
     let snaps = read_boot_backup(dir)?;
+    let needs_initramfs = snaps.iter().any(|s| {
+        s.path == "/etc/modules"
+            || s.path == "/etc/initramfs-tools/modules"
+            || s.path.starts_with("/etc/modprobe.d/")
+    });
     restore_file_snapshots(&snaps)?;
+    if needs_initramfs && look_path("update-initramfs").is_some() {
+        run_live("update-initramfs", &["-u", "-k", "all"], &[])?;
+    }
     refresh_configured_bootloaders()
 }
 

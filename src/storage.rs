@@ -197,8 +197,16 @@ pub fn parse_thin_pool_children(out: &str, vg: &str, thinpool: &str) -> Vec<Stri
 }
 
 pub fn thin_pool_children(vg: &str, thinpool: &str) -> Result<Vec<String>, String> {
-    let out = command_output("lvs", &["-o", "lv_name,pool_lv", "--noheadings", "--separator", ",", vg]);
+    let out = crate::util::run_combined(
+        "lvs",
+        &["-o", "lv_name,pool_lv", "--noheadings", "--separator", ",", vg],
+    )
+    .map_err(|e| format!("无法查询 VG {} 中的薄池子卷（lvs 失败）：{}", vg, e.trim()))?;
     Ok(parse_thin_pool_children(&out, vg, thinpool))
+}
+
+pub fn supported_online_extend_fstype(fstype: &str) -> bool {
+    matches!(fstype.trim(), "ext4" | "ext3" | "ext2" | "xfs")
 }
 
 pub fn parse_standalone_cluster_status(json_text: &str) -> Result<(), String> {
@@ -253,7 +261,14 @@ pub fn local_lvm_references_at(dir: &str) -> Result<Vec<String>, String> {
         let d = Path::new(dir).join(sub);
         let entries = match fs::read_dir(&d) {
             Ok(e) => e,
-            Err(_) => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => {
+                return Err(format!(
+                    "无法读取存储引用目录 {}：{}",
+                    d.to_string_lossy(),
+                    e
+                ))
+            }
         };
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
@@ -295,6 +310,12 @@ pub fn remove_local_lvm(a: &mut App) -> Result<(), String> {
         return Err(format!(
             "local 路径 {} 挂载源为 {}，不是可识别的 LVM LV，无法自动合并",
             local_path, source
+        ));
+    }
+    if !supported_online_extend_fstype(&fstype) {
+        return Err(format!(
+            "local 路径 {} 的文件系统类型为 {:?}，不支持自动 lvextend -r 在线扩容，拒绝合并",
+            local_path, fstype
         ));
     }
     let lv_path = lvm_lv_path(&source);
@@ -345,15 +366,36 @@ pub fn remove_local_lvm(a: &mut App) -> Result<(), String> {
     if !refs2.is_empty() {
         return Err(format!("确认期间出现 local-lvm 引用，拒绝删除：{:?}", refs2));
     }
+    let children2 = thin_pool_children(&vg, &thinpool)?;
+    if !children2.is_empty() {
+        return Err(format!(
+            "确认期间 thinpool {} 出现新逻辑卷，拒绝删除：{}",
+            thin_target,
+            children2.join(", ")
+        ));
+    }
+    let storage_cfg_backup = fs::read("/etc/pve/storage.cfg").ok();
     // Stage 1: remove storage ID
     run_live("pvesm", &["remove", "local-lvm"], &[])
         .map_err(|e| format!("阶段 1/4：移除 storage ID local-lvm 失败；磁盘未删除：{}", e))?;
     write_state_event("storage-merge-local-lvm-stage", "storage-id-removed:");
     // Stage 2: lvremove thinpool
     if let Err(e) = run_live("lvremove", &["-y", &thin_target], &[]) {
+        let mut rollback_note = String::new();
+        if let Some(orig) = storage_cfg_backup {
+            match fs::write("/etc/pve/storage.cfg", orig) {
+                Ok(()) => rollback_note = "（已自动还原 /etc/pve/storage.cfg）".to_string(),
+                Err(re) => {
+                    rollback_note = format!(
+                        "（自动还原 /etc/pve/storage.cfg 失败：{}，请根据备份 {} 手工恢复）",
+                        re, backup
+                    );
+                }
+            }
+        }
         return Err(format!(
-            "阶段 2/4：删除 {} 失败。storage ID 已移除，thinpool 尚在；请根据备份 {} 恢复 local-lvm 定义后重试：{}",
-            thin_target, backup, e
+            "阶段 2/4：删除 {} 失败。thinpool 尚在{}：{}",
+            thin_target, rollback_note, e
         ));
     }
     write_state_event("storage-merge-local-lvm-stage", "thinpool-removed:");

@@ -119,7 +119,12 @@ pub fn quarantine_repo_file(path: &str) -> Result<String, String> {
         dest = format!("{}/{}.{}.{}", dir, base, stamp, n);
         n += 1;
     }
-    fs::rename(path, &dest).map_err(|e| e.to_string())?;
+    if let Err(rename_err) = fs::rename(path, &dest) {
+        // Handle cross-filesystem move (EXDEV) when /var is a separate mount.
+        write_file_atomic(&dest, &data, 0o644)
+            .map_err(|e| format!("移动隔离文件失败（rename: {}；copy: {}）", rename_err, e))?;
+        fs::remove_file(path).map_err(|e| format!("移除原隔离源 {} 失败：{}", path, e))?;
+    }
     let manifest = Path::new(dir).join("manifest.tsv");
     let line = format!("{}\t{}\t{}\n", path, hash, dest);
     let mut content = fs::read_to_string(&manifest).unwrap_or_default();
@@ -384,8 +389,9 @@ pub fn disable_matching_repos(pattern: &str, skip: &[String]) -> Result<(), Stri
     let re = Regex::new(pattern).map_err(|e| e.to_string())?;
     let files = repo_files();
     let enabled_re = Regex::new(r"(?m)^Enabled:\s*\S+\s*$").unwrap();
-    let comp_re = Regex::new(r"(?m)^(Components:[^\n]*\n)").unwrap();
-    let deb_re = Regex::new(r"^\s*deb\s+").unwrap();
+    let has_enabled_re = Regex::new(r"(?m)^Enabled:").unwrap();
+    let comp_re = Regex::new(r"(?m)^(Components:[^\n]*\n?)").unwrap();
+    let deb_re = Regex::new(r"^\s*deb(?:-src)?\s+").unwrap();
     for f in files {
         if skip.iter().any(|s| s == &f) {
             continue;
@@ -398,11 +404,23 @@ pub fn disable_matching_repos(pattern: &str, skip: &[String]) -> Result<(), Stri
             continue;
         }
         let new_text = if f.ends_with(".sources") {
-            if Regex::new(r"(?m)^Enabled:").unwrap().is_match(&text) {
-                enabled_re.replace_all(&text, "Enabled: no").into_owned()
-            } else {
-                comp_re.replace_all(&text, "$1Enabled: no\n").into_owned()
-            }
+            // Process per deb822 stanza so unrelated stanzas in the same file stay intact.
+            let stanzas: Vec<String> = text
+                .split("\n\n")
+                .map(|stanza| {
+                    if !re.is_match(stanza) {
+                        return stanza.to_string();
+                    }
+                    if has_enabled_re.is_match(stanza) {
+                        enabled_re.replace_all(stanza, "Enabled: no").into_owned()
+                    } else if comp_re.is_match(stanza) {
+                        comp_re.replace_all(stanza, "$1\nEnabled: no").into_owned()
+                    } else {
+                        format!("{}\nEnabled: no", stanza.trim_end_matches('\n'))
+                    }
+                })
+                .collect();
+            stanzas.join("\n\n")
         } else {
             let lines: Vec<String> = text
                 .split('\n')
@@ -417,7 +435,7 @@ pub fn disable_matching_repos(pattern: &str, skip: &[String]) -> Result<(), Stri
             lines.join("\n")
         };
         if new_text != text {
-            fs::write(&f, new_text).map_err(|e| e.to_string())?;
+            write_file_atomic(&f, new_text.as_bytes(), 0o644)?;
         }
     }
     Ok(())
@@ -487,6 +505,19 @@ pub fn write_dns(servers: &[String]) -> Result<(), String> {
         content.push_str(&format!("nameserver {}\n", s));
     }
     write_file_atomic("/etc/resolv.conf", content.as_bytes(), 0o644)
+}
+
+pub fn dist_upgrade_removes_core_pve(sim_output: &str) -> Option<String> {
+    for line in sim_output.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("Remv ") {
+            let pkg = rest.split_whitespace().next().unwrap_or("");
+            if matches!(pkg, "proxmox-ve" | "pve-manager" | "pve-cluster" | "qemu-server") {
+                return Some(pkg.to_string());
+            }
+        }
+    }
+    None
 }
 
 pub fn sources_status() -> String {
@@ -615,9 +646,26 @@ impl App {
             self.show_text("APT 最终启用源", &format_apt_source_entries(&enabled_all));
             run_live("dpkg", &["--configure", "-a"], &[])?;
             run_live("apt-get", &["update"], &[])?;
+            // Pre-check dist-upgrade simulation so broken repos cannot silently remove core PVE packages.
+            let sim = crate::util::run_combined(
+                "apt-get",
+                &["--simulate", "dist-upgrade"],
+            )
+            .map_err(|e| format!("apt-get dist-upgrade 预检失败：{}", e.trim()))?;
+            if let Some(pkg) = dist_upgrade_removes_core_pve(&sim) {
+                return Err(format!(
+                    "预检发现 dist-upgrade 将卸载核心包 {}，已中止升级并回滚软件源",
+                    pkg
+                ));
+            }
             run_live(
                 "apt-get",
-                &["dist-upgrade", "-y"],
+                &[
+                    "-o",
+                    "Dpkg::Options::=--force-confold",
+                    "dist-upgrade",
+                    "-y",
+                ],
                 &[("DEBIAN_FRONTEND", "noninteractive")],
             )?;
             write_state_event("sources-one-key-ustc-pve9", &backup_dir);
@@ -627,10 +675,16 @@ impl App {
             }
             Ok(())
         })();
-        if res.is_err() {
-            let _ = restore_file_snapshots(&managed_snaps);
+        if let Err(err) = res {
+            if let Err(rb_err) = restore_file_snapshots(&managed_snaps) {
+                return Err(format!(
+                    "{}\n警告：自动回滚软件源/DNS 快照失败（{}），请检查备份目录 {}",
+                    err, rb_err, backup_dir
+                ));
+            }
+            return Err(err);
         }
-        res
+        Ok(())
     }
 }
 
