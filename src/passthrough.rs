@@ -3058,6 +3058,9 @@ pub fn amd_gpu_reset_hook_script(vmid: &str, gpu_bdf: &str, audio_bdf: &str, dis
 }
 
 fn validate_generated_hook_script(script: &str) -> Result<(), String> {
+    if script.contains("%%") {
+        return Err("生成的 hookscript 包含未转义的 %% 占位符".to_string());
+    }
     let path = std::env::temp_dir().join(format!(
         "pvesail-amd-hook-{}-{}.sh",
         std::process::id(),
@@ -3072,8 +3075,12 @@ fn validate_generated_hook_script(script: &str) -> Result<(), String> {
     }
     let dry = run_combined_env("bash", &[&p, "100", "pre-start"], &[("PVESAIL_DRY_RUN", "1")]);
     let _ = fs::remove_file(&p);
-    if let Err(e) = dry {
-        return Err(format!("生成的 hookscript dry-run 失败：{}", e.trim()));
+    let out = match dry {
+        Ok(o) => o,
+        Err(e) => return Err(format!("生成的 hookscript dry-run 失败：{}", e.trim())),
+    };
+    if out.contains("%s") || !out.contains("phase=pre-start") {
+        return Err(format!("生成的 hookscript dry-run 输出异常：{}", out.trim()));
     }
     Ok(())
 }

@@ -332,6 +332,20 @@ mod tests {
     }
 
     #[test]
+    fn amd_gpu_reset_hook_script_has_valid_printf_and_dry_run() {
+        let script = passthrough::amd_gpu_reset_hook_script(
+            "105",
+            "0000:03:00.0",
+            "0000:03:00.1",
+            true,
+        );
+        assert!(!script.contains("%%"));
+        assert!(script.contains("printf '/sys/bus/pci/devices/%s'"));
+        assert!(script.contains("VMID='105'"));
+        assert!(script.contains("GPU_BDF='0000:03:00.0'"));
+    }
+
+    #[test]
     fn storage_parsers_handle_real_pve_outputs() {
         let storage_cfg = "dir: local\n\tpath /var/lib/vz\n\tcontent iso,vztmpl,backup\n\nlvmthin: local-lvm\n\tthinpool data\n\tvgname pve\n\tcontent rootdir,images\n";
         assert_eq!(
