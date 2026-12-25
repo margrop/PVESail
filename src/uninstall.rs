@@ -5,11 +5,10 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use crate::app::{App, ERR_CANCELLED, ERR_UNINSTALLED};
+use crate::app::{App, ERR_UNINSTALLED};
 use crate::util::{
-    backup_files, capture_file_snapshots, command_output, file_sha256, look_path,
-    now_stamp_with_nanos, require_pve9, require_root, run_combined, run_quiet, sha256_hex,
-    write_state_event,
+    command_output, now_stamp_with_nanos, require_pve9, require_root, run_combined, run_quiet,
+    sha256_hex, write_state_event,
 };
 
 const CPU_UNIT: &str = "# Managed by PVESail: CPU startup settings v1\n[Unit]\nDescription=Apply PVESail CPU governor and EPP\nAfter=systemd-modules-load.service systemd-sysctl.service\nConditionPathExists=/var/lib/pvesail/cpu-settings.json\n\n[Service]\nType=oneshot\nExecStart=/usr/local/bin/pvesail --apply-cpu-settings\nTimeoutStartSec=20\n\n[Install]\nWantedBy=multi-user.target\n";

@@ -131,7 +131,7 @@ fn read_uint_file(path: &str) -> Result<u64, String> {
 pub fn read_powercap_package_counters() -> Result<Vec<PowercapReading>, String> {
     let base = "/sys/class/powercap";
     let mut out = Vec::new();
-    let entries = fs::read_dir(base).map_err(|e| format!("无法读取 {}", base))?;
+    let entries = fs::read_dir(base).map_err(|_e| format!("无法读取 {}", base))?;
     for e in entries.flatten() {
         let path = e.path();
         let name = match fs::read_to_string(path.join("name")) {
@@ -263,10 +263,14 @@ pub fn print_overview_package_power() -> Result<(), String> {
     Ok(())
 }
 
+#[allow(dead_code)]
 const POWER_SERVICE: &str = "# Managed by PVESail: bounded package power cache\n[Unit]\nDescription=PVESail CPU package power sampler\nPartOf=pvesail-package-power.timer\n\n[Service]\nType=exec\nRuntimeDirectory=pvesail-power\nRuntimeDirectoryMode=0755\nExecStartPre=/usr/local/bin/pvesail --cache-package-power\nExecStart=/usr/local/bin/pvesail --watch-package-power\nTimeoutStartSec=10\n";
+#[allow(dead_code)]
 const POWER_TIMER: &str = "# Managed by PVESail: bounded package power cache\n[Unit]\nDescription=Refresh PVESail CPU power sample\n\n[Timer]\nOnBootSec=5s\nOnUnitInactiveSec=5s\nAccuracySec=1s\nUnit=pvesail-package-power.service\n\n[Install]\nWantedBy=timers.target\n";
+#[allow(dead_code)]
 const POWER_SERVICE_ONESHOT: &str = "# Managed by PVESail: bounded package power cache\n[Unit]\nDescription=PVESail CPU package power sample\n\n[Service]\nType=oneshot\nExecStart=/usr/local/bin/pvesail --cache-package-power\nTimeoutStartSec=5\n";
 
+#[allow(dead_code)]
 pub fn install_package_power_cache_at(backup_root: &str) -> Result<String, String> {
     let service_path = "/etc/systemd/system/pvesail-package-power.service";
     let timer_path = "/etc/systemd/system/pvesail-package-power.timer";

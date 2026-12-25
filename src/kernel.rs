@@ -36,6 +36,7 @@ pub fn refresh_configured_bootloaders() -> Result<(), String> {
     Ok(())
 }
 
+#[allow(dead_code)]
 pub fn refresh_passthrough_boot_files(kernel: &str) -> Result<(), String> {
     if kernel.trim().is_empty() {
         return Err("目标启动内核为空".to_string());
@@ -248,6 +249,7 @@ pub fn patch_grub_args(path: &str, words: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
+#[allow(dead_code)]
 pub fn set_grub_kernel_args(path: &str, args: &str) -> Result<(), String> {
     let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
     let re = Regex::new(r#"(?m)^GRUB_CMDLINE_LINUX_DEFAULT="([^"]*)""#).unwrap();
@@ -276,11 +278,13 @@ pub fn add_words_to_file(path: &str, words: &[&str]) -> Result<(), String> {
     fs::write(path, content).map_err(|e| e.to_string())
 }
 
+#[allow(dead_code)]
 pub fn set_kernel_cmdline_args(path: &str, args: &str) -> Result<(), String> {
     let content = format!("{}\n", args.trim());
     fs::write(path, content).map_err(|e| e.to_string())
 }
 
+#[allow(dead_code)]
 pub fn remove_kernel_arg(arg: &str) -> Result<(), String> {
     let grub = "/etc/default/grub";
     if Path::new(grub).exists() {

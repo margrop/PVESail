@@ -1,14 +1,9 @@
 //! Diagnostics: network probe, health report, power/UPS/CPU startup readouts.
 
 use std::fs;
-use std::os::unix::fs::FileTypeExt;
 use std::path::Path;
 
-
-
-use crate::util::{
-    command_output, getenv, http_fetch, look_path, read_trim, run_with_timeout,
-};
+use crate::util::{command_output, http_fetch, look_path, read_trim, run_with_timeout};
 
 pub fn diagnostic_output(timeout_ms: u64, name: &str, args: &[&str]) -> Result<String, String> {
     match run_with_timeout(name, args, timeout_ms) {
@@ -24,6 +19,7 @@ pub fn diagnostic_output(timeout_ms: u64, name: &str, args: &[&str]) -> Result<S
     }
 }
 
+#[allow(dead_code)]
 pub fn diagnostic_unit(args: &[&str]) -> Result<String, String> {
     diagnostic_output(2000, "systemctl", args)
 }
@@ -295,6 +291,7 @@ pub fn cpu_startup_report() -> String {
     out
 }
 
+#[allow(dead_code)]
 pub fn ups_diagnostic(status_text: &str) -> String {
     let map: &[(&str, &str)] = &[
         ("COMMLOST", "通信中断"),

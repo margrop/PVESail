@@ -143,6 +143,7 @@ pub fn remove_marker_block(text: &str, begin: &str, end: &str) -> String {
     }
 }
 
+#[allow(dead_code)]
 pub fn find_js_object_start(text: &str, pos: usize) -> Option<usize> {
     let re = Regex::new(r"(?m)^[ \t]*\{[ \t]*$").unwrap();
     for m in re.find_iter(&text[pos..]) {
@@ -373,6 +374,7 @@ pub fn inspect_overview_block(name: &str, expected: &str, prefix: &str, text: &s
     status
 }
 
+#[allow(dead_code)]
 pub fn overview_parts(nodes: &str, js: &str, index: &str) -> Vec<(&'static str, String)> {
     vec![
         ("Nodes.pm", inspect_overview_block("Nodes.pm", NODES_PATCH, "#", nodes)),

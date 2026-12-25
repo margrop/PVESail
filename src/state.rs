@@ -164,6 +164,7 @@ pub fn load_cpu_startup_settings(path: &str) -> Result<Option<CpuStartupSettings
     Ok(Some(s))
 }
 
+#[allow(dead_code)]
 pub fn save_cpu_startup_settings(path: &str, s: &CpuStartupSettings) -> Result<(), String> {
     let mut data = serde_json::to_vec_pretty(s).map_err(|e| e.to_string())?;
     data.push(b'\n');

@@ -353,6 +353,7 @@ pub fn os_codename() -> String {
     "trixie".to_string()
 }
 
+#[allow(dead_code)]
 pub fn read_file_lossy(path: &str) -> Result<String, String> {
     let data = fs::read(path).map_err(|e| e.to_string())?;
     Ok(String::from_utf8_lossy(&data).into_owned())
@@ -362,6 +363,7 @@ pub fn file_exists(path: &str) -> bool {
     Path::new(path).exists()
 }
 
+#[allow(dead_code)]
 pub fn require_files(paths: &[&str]) -> Result<(), String> {
     for p in paths {
         if !Path::new(p).exists() {
@@ -522,7 +524,7 @@ pub fn restore_file_snapshots(snapshots: &[FileSnapshot]) -> Result<(), String> 
 
 pub fn now_stamp_with_nanos() -> String {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-    let secs = now.as_secs();
+    let _secs = now.as_secs();
     let nanos = now.subsec_nanos();
     // Local time with nanosecond suffix, approximating Go layout 20060102-150405.000000000
     let dt = Local::now();
@@ -604,6 +606,7 @@ pub fn run_with_timeout(
 
 pub struct HttpResponse {
     pub status: u32,
+    #[allow(dead_code)]
     pub headers: String,
     pub body: Vec<u8>,
 }
@@ -657,6 +660,7 @@ pub fn http_fetch(
     Ok(HttpResponse { status, headers, body })
 }
 
+#[allow(dead_code)]
 pub fn run_capture_stdout(name: &str, args: &[&str], timeout_ms: u64) -> Result<String, String> {
     match run_with_timeout(name, args, timeout_ms) {
         Ok((true, out)) => Ok(out),

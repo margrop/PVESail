@@ -99,7 +99,7 @@ pub fn apply_ntp_file(
     }
     if let Err(e) = result {
         let restore = crate::util::restore_file_snapshots(&snapshots);
-        if let Err(re) = restore {
+        if let Err(_re) = restore {
             return Err(format!(
                 "{}；回滚未完整成功，请勿重启，备份：{}",
                 e, backup

@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::time::Duration;
 
 use regex::Regex;
 
@@ -19,7 +18,7 @@ use crate::state::{
 use crate::util::{
     backup_files, capture_file_snapshots, command_output, file_sha256, http_fetch,
     now_rfc3339, now_stamp_with_nanos, read_trim, restore_file_snapshots, run_combined,
-    run_combined_env, run_live, run_quiet, sha256_hex, write_file_atomic, write_state_event,
+    run_combined_env, run_live, sha256_hex, write_file_atomic, write_state_event,
 };
 
 const GRUB: &str = "/etc/default/grub";
@@ -620,7 +619,7 @@ fn i915_sriov_whole_gpu_conflicts(pf: &str, device_id: &str) -> Vec<String> {
                 continue;
             }
             let text = fs::read_to_string(e.path()).unwrap_or_default();
-            let vmid = name.trim_end_matches(".conf");
+            let _vmid = name.trim_end_matches(".conf");
             for line in active_host_pci_lines(&text) {
                 if text_references_host_pci(&line, pf, device_id) {
                     conflicts.push(format!("{} 仍以 hostpci 直通 PF {}", e.path().to_string_lossy(), pf));
@@ -830,6 +829,7 @@ fn select_intel_gpu_bdf() -> Result<String, String> {
     Err("未检测到 Intel 核显（vendor=8086）".to_string())
 }
 
+#[allow(dead_code)]
 fn select_amd_gpu_bdf() -> Result<String, String> {
     for (bdf, _line) in lspci_gpu_bdfs() {
         if let Ok((vendor, _)) = pci_vendor_and_class(&bdf) {
@@ -1144,6 +1144,7 @@ pub fn enable_iommu(a: &mut App) -> Result<(), String> {
 // ---- Intel whole-GPU VFIO ----
 
 #[derive(Clone, Debug)]
+#[allow(dead_code)]
 struct WholeGpuCandidate {
     bdf: String,
     device_id: String,

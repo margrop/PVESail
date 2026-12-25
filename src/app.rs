@@ -9,6 +9,7 @@ pub const ERR_UNINSTALLED: &str = "工具已卸载";
 
 #[derive(Default)]
 pub struct App {
+    #[allow(dead_code)]
     pub plain: bool,
     pub no_color: bool,
     /// Set during expert one-key mode to skip subsequent confirmations.
@@ -83,6 +84,7 @@ impl App {
         s == "y" || s == "yes"
     }
 
+    #[allow(dead_code)]
     pub fn confirm_default_yes(&self, msg: &str) -> bool {
         if self.auto_confirm || getenv("PVESAIL_SKIP_CONFIRM") == "1" {
             return true;
