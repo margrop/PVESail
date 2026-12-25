@@ -55,9 +55,12 @@ pub fn nut_target(input: &str) -> Result<String, String> {
     if port == 0 {
         return Err(err());
     }
-    let host_re = Regex::new(r"^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$").unwrap();
+    let host_re = Regex::new(
+        r"^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$",
+    )
+    .unwrap();
     let is_ip = host.parse::<std::net::IpAddr>().is_ok();
-    if !is_ip && !host_re.is_match(&host) {
+    if !is_ip && (host.len() > 253 || !host_re.is_match(&host)) {
         return Err(err());
     }
     let formatted_host = if host.contains(':') && is_ip {

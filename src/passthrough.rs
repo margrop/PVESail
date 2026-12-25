@@ -552,9 +552,30 @@ fn text_disables_i915(text: &str) -> bool {
     false
 }
 
+pub fn hostpci_line_references_bdf(line: &str, bdf: &str) -> bool {
+    let target = normalize_bdf(bdf).unwrap_or_else(|_| bdf.trim().to_lowercase());
+    let short_target = target.strip_prefix("0000:").unwrap_or(&target);
+    let lower = line.to_lowercase();
+    if lower.contains(&target) {
+        return true;
+    }
+    if let Some((_, rhs)) = lower.split_once(':') {
+        let first_val = rhs.trim().split(',').next().unwrap_or("").trim();
+        if let Ok(norm) = normalize_bdf(first_val) {
+            if norm == target {
+                return true;
+            }
+        }
+        if first_val == short_target || first_val == target {
+            return true;
+        }
+    }
+    false
+}
+
 fn text_references_host_pci(text: &str, bdf: &str, device_id: &str) -> bool {
     let lower = text.to_lowercase();
-    lower.contains(&bdf.to_lowercase())
+    hostpci_line_references_bdf(text, bdf)
         || (!device_id.is_empty() && lower.contains(&format!("8086:{}", device_id.to_lowercase())))
 }
 
@@ -2510,7 +2531,7 @@ fn bdf_assigned_elsewhere(vmid: &str, bdf: &str) -> Result<Vec<String>, String> 
                     other
                 ));
             }
-            if line.to_lowercase().contains(&bdf.to_lowercase()) {
+            if hostpci_line_references_bdf(&line, bdf) {
                 out.push(other.to_string());
             }
         }
@@ -3201,7 +3222,7 @@ fn vm_hostpci_references_bdf(vmid: &str, bdf: &str) -> Result<bool, String> {
     let conf = format!("/etc/pve/qemu-server/{}.conf", vmid);
     let text = fs::read_to_string(&conf).map_err(|_| format!("VM 配置不存在：{}", vmid))?;
     for line in active_host_pci_lines(&text) {
-        if line.to_lowercase().contains(&bdf.to_lowercase()) {
+        if hostpci_line_references_bdf(&line, bdf) {
             return Ok(true);
         }
         let dev = read_trim(&format!("/sys/bus/pci/devices/{}/device", bdf))

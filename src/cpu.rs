@@ -279,29 +279,38 @@ pub fn apply_cpusettings_at(dirs: &[String], settings: &CpuStartupSettings) -> R
     let mut result: Result<(), String> = Ok(());
     for (dir, (gov_path, old_gov, old_epp)) in dirs.iter().zip(olds.iter()) {
         let epp_path = format!("{}/energy_performance_preference", dir);
-        if !settings.epp.is_empty() && settings.epp != *old_epp {
-            if let Err(e) = fs::write(&epp_path, format!("{}\n", settings.epp)) {
-                result = Err(e.to_string());
-                break;
-            }
-            let back = fs::read_to_string(&epp_path).unwrap_or_default();
-            if back.trim() != settings.epp {
-                result = Err(format!("CPU 写入读回不匹配：{}", epp_path));
-                break;
-            }
-        }
+        let mut touched = false;
         if settings.governor != *old_gov {
+            touched = true;
             if let Err(e) = fs::write(gov_path, format!("{}\n", settings.governor)) {
+                changed.push((gov_path.clone(), old_gov.clone(), old_epp.clone()));
                 result = Err(e.to_string());
                 break;
             }
             let back = fs::read_to_string(gov_path).unwrap_or_default();
             if back.trim() != settings.governor {
+                changed.push((gov_path.clone(), old_gov.clone(), old_epp.clone()));
                 result = Err(format!("CPU 写入读回不匹配：{}", gov_path));
                 break;
             }
         }
-        changed.push((gov_path.clone(), old_gov.clone(), old_epp.clone()));
+        if !settings.epp.is_empty() && settings.epp != *old_epp {
+            touched = true;
+            if let Err(e) = fs::write(&epp_path, format!("{}\n", settings.epp)) {
+                changed.push((gov_path.clone(), old_gov.clone(), old_epp.clone()));
+                result = Err(e.to_string());
+                break;
+            }
+            let back = fs::read_to_string(&epp_path).unwrap_or_default();
+            if back.trim() != settings.epp {
+                changed.push((gov_path.clone(), old_gov.clone(), old_epp.clone()));
+                result = Err(format!("CPU 写入读回不匹配：{}", epp_path));
+                break;
+            }
+        }
+        if touched {
+            changed.push((gov_path.clone(), old_gov.clone(), old_epp.clone()));
+        }
     }
     if let Err(e) = result {
         return match restore(&changed) {
@@ -605,11 +614,17 @@ impl App {
                 fs::write("/etc/kernel/cmdline", format!("{}\n", parts.join(" ")))
                     .map_err(|e| e.to_string())?;
             }
-            // Try live switch
-            if let Err(e) = fs::write("/sys/devices/system/cpu/amd_pstate/status", format!("{}\n", mode)) {
-                return Err(format!("实时切换 AMD P-State 失败：{}", e));
+            crate::kernel::refresh_configured_bootloaders()?;
+            // Try live switch only when amd_pstate sysfs interface is already exposed.
+            let sysfs = Path::new("/sys/devices/system/cpu/amd_pstate/status");
+            if sysfs.exists() {
+                if let Err(e) = fs::write(sysfs, format!("{}\n", mode)) {
+                    println!("提示：启动参数已写入并刷新，当前运行内核实时切换未生效（{}），请重启后生效。", e);
+                }
+            } else {
+                println!("提示：当前内核尚未加载 amd_pstate，已写入启动参数并刷新引导，重启后生效。");
             }
-            crate::kernel::refresh_configured_bootloaders()
+            Ok(())
         })();
         if let Err(e) = res {
             let _ = restore_file_snapshots(&snapshots);
@@ -748,8 +763,8 @@ impl App {
     }
 
     pub fn cpu_pstate_menu(&mut self) -> Result<(), String> {
-        if crate::util::host_arch() != "amd64" {
-            return Err("AMD P-State 模式仅适用于 x86（amd64）AMD CPU；ARM 平台请使用 CPU 工作模式菜单调整 governor/频率".to_string());
+        if crate::util::host_arch() != "amd64" || cpu_vendor() != "AMD" {
+            return Err("AMD P-State 模式仅适用于 x86（amd64）AMD CPU；当前平台请使用 CPU 工作模式菜单调整 governor/频率".to_string());
         }
         loop {
             self.header("CPU 电源管理 P-State", "Passive / Guided / Active");

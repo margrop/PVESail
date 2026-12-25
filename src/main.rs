@@ -374,6 +374,39 @@ mod tests {
     }
 
     #[test]
+    fn nut_target_accepts_fqdn_and_ipv6() {
+        assert_eq!(
+            nut::nut_target("ups@nas.local:3493").unwrap(),
+            "ups@nas.local:3493"
+        );
+        assert_eq!(
+            nut::nut_target("apc@nut.example.com").unwrap(),
+            "apc@nut.example.com:3493"
+        );
+        assert_eq!(
+            nut::nut_target("ups@[::1]:3493").unwrap(),
+            "ups@[::1]:3493"
+        );
+        assert!(nut::nut_target("ups@bad..host").is_err());
+    }
+
+    #[test]
+    fn hostpci_bdf_matching_handles_short_and_full_forms() {
+        assert!(passthrough::hostpci_line_references_bdf(
+            "hostpci0: 00:02.0,pcie=1",
+            "0000:00:02.0"
+        ));
+        assert!(passthrough::hostpci_line_references_bdf(
+            "hostpci0: 0000:00:02.0,pcie=1",
+            "00:02.0"
+        ));
+        assert!(!passthrough::hostpci_line_references_bdf(
+            "hostpci0: 00:02.1,pcie=1",
+            "0000:00:02.0"
+        ));
+    }
+
+    #[test]
     fn apt_problem_check_preserves_valid_third_party_repos() {
         let docker = apt::AptSourceEntry {
             path: "/etc/apt/sources.list.d/docker.sources".to_string(),
