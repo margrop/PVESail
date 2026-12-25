@@ -332,6 +332,18 @@ mod tests {
     }
 
     #[test]
+    fn debian_ustc_sources_list_is_valid_and_keeps_gpg() {
+        let text = apt::debian_ustc_sources_list("trixie").unwrap();
+        assert!(!text.contains("[trusted=yes]"));
+        assert!(text.contains("non-free-firmware"));
+        for line in text.lines() {
+            assert!(line.starts_with("deb ") || line.starts_with("deb-src "));
+            assert!(!line.ends_with(']'));
+        }
+        assert!(apt::debian_ustc_sources_list("bookworm").is_err());
+    }
+
+    #[test]
     fn apply_cpu_settings_prechecks_and_writes() {
         let base = std::env::temp_dir().join(format!("pvesail-cpu-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);

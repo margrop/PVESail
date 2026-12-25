@@ -417,17 +417,29 @@ pub fn write_no_sub_repo() -> Result<(), String> {
     )
 }
 
-pub fn write_debian_ustc_repo() -> Result<(), String> {
-    let codename = os_codename();
+pub fn debian_ustc_sources_list(codename: &str) -> Result<String, String> {
     if codename != "trixie" {
         return Err(format!(
             "PVE9/Debian trixie required, current codename: {}",
             codename
         ));
     }
-    let content = format!(
-        "deb https://mirrors.ustc.edu.cn/debian/ trixie main contrib [trusted=yes]\ndeb https://mirrors.ustc.edu.cn/debian/ trixie-updates main contrib [trusted=yes]\ndeb https://mirrors.ustc.edu.cn/debian/ trixie-backports main contrib [trusted=yes]\ndeb https://mirrors.ustc.edu.cn/debian-security trixie-security main contrib [trusted=yes]\ndeb-src https://mirrors.ustc.edu.cn/debian/ trixie main contrib [trusted=yes]\ndeb-src https://mirrors.ustc.edu.cn/debian/ trixie-updates main contrib [trusted=yes]\ndeb-src https://mirrors.ustc.edu.cn/debian/ trixie-backports main contrib [trusted=yes]\ndeb-src https://mirrors.ustc.edu.cn/debian-security trixie-security main contrib [trusted=yes]\n"
-    );
+    Ok(concat!(
+        "deb https://mirrors.ustc.edu.cn/debian/ trixie main contrib non-free-firmware\n",
+        "deb https://mirrors.ustc.edu.cn/debian/ trixie-updates main contrib non-free-firmware\n",
+        "deb https://mirrors.ustc.edu.cn/debian/ trixie-backports main contrib non-free-firmware\n",
+        "deb https://mirrors.ustc.edu.cn/debian-security trixie-security main contrib non-free-firmware\n",
+        "deb-src https://mirrors.ustc.edu.cn/debian/ trixie main contrib non-free-firmware\n",
+        "deb-src https://mirrors.ustc.edu.cn/debian/ trixie-updates main contrib non-free-firmware\n",
+        "deb-src https://mirrors.ustc.edu.cn/debian/ trixie-backports main contrib non-free-firmware\n",
+        "deb-src https://mirrors.ustc.edu.cn/debian-security trixie-security main contrib non-free-firmware\n",
+    )
+    .to_string())
+}
+
+pub fn write_debian_ustc_repo() -> Result<(), String> {
+    let codename = os_codename();
+    let content = debian_ustc_sources_list(&codename)?;
     write_file_atomic("/etc/apt/sources.list", content.as_bytes(), 0o644)
 }
 
