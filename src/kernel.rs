@@ -114,7 +114,30 @@ pub fn kernel_remove_menu(a: &mut App) -> Result<(), String> {
     Ok(())
 }
 
+pub fn valid_iface_name(iface: &str) -> bool {
+    if iface.is_empty() || iface.len() > 15 || iface == "all" || iface == "default" || iface == "lo" {
+        return false;
+    }
+    iface
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        && !iface.starts_with('-')
+        && !iface.starts_with('.')
+        && !iface.contains("..")
+}
+
+pub fn valid_kernel_pin_version(ver: &str) -> bool {
+    !ver.is_empty()
+        && !ver.starts_with('-')
+        && ver
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+' | b'_'))
+}
+
 pub fn kernel_pin_menu(a: &mut App) -> Result<(), String> {
+    if look_path("proxmox-boot-tool").is_none() {
+        return Err("未找到 proxmox-boot-tool，当前节点可能未使用 Proxmox Boot Tool".to_string());
+    }
     let list = command_output("proxmox-boot-tool", &["kernel", "list"]);
     a.show_text("启动内核状态", &list);
     let input = a.prompt("请输入要固定的内核版本，输入 unpin 取消固定，直接回车取消");
@@ -123,8 +146,17 @@ pub fn kernel_pin_menu(a: &mut App) -> Result<(), String> {
         return Ok(());
     }
     if input == "unpin" {
+        if !a.confirm("确认取消固定启动内核？") {
+            return Err(ERR_CANCELLED.to_string());
+        }
         run_live("proxmox-boot-tool", &["kernel", "unpin"], &[])
     } else {
+        if !valid_kernel_pin_version(&input) {
+            return Err(format!("无效的内核版本格式：{}", input));
+        }
+        if !a.confirm(&format!("确认固定启动内核为 {}？", input)) {
+            return Err(ERR_CANCELLED.to_string());
+        }
         run_live("proxmox-boot-tool", &["kernel", "pin", &input], &[])
     }
 }
@@ -134,6 +166,9 @@ pub fn enable_slaac(a: &mut App) -> Result<(), String> {
     let iface = iface.trim().to_string();
     if iface.is_empty() {
         return Ok(());
+    }
+    if !valid_iface_name(&iface) {
+        return Err(format!("网卡名格式无效或不允许：{}", iface));
     }
     if !Path::new(&format!("/proc/sys/net/ipv6/conf/{}", iface)).exists() {
         return Err(format!("网卡不存在或未启用 IPv6：{}", iface));

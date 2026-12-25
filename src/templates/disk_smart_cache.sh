@@ -3,8 +3,13 @@ set -eu
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 cache="/var/lib/pvesail/disk-smart-cache"
-tmp="${cache}.tmp"
 mkdir -p "$(dirname "$cache")"
+mkdir -p -m 0700 /run/pvesail
+lock="/run/pvesail/disk-smart-cache.lock"
+exec 9>"$lock"
+flock -n 9 || exit 0
+tmp="$(mktemp "${cache}.tmp.XXXXXX")"
+trap 'rm -f "$tmp"' EXIT
 
 {
     if command -v lsblk >/dev/null 2>&1; then

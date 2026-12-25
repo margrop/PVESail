@@ -726,7 +726,18 @@ fn prepare_i915_sriov(a: &mut App, pf: &IntelPf, target_kernel: &str, vf_count: 
     if !Path::new(&headers_path).exists() {
         return Err(format!("安装后仍缺少目标内核 headers：{}；未写启动参数", headers_path));
     }
-    let deb_path = format!("/tmp/i915-sriov-dkms-{}-{}.deb", std::process::id(), release);
+    let tmp_dir = Path::new("/var/lib/pvesail/tmp");
+    fs::create_dir_all(tmp_dir).map_err(|e| format!("创建临时目录失败：{}", e))?;
+    let _ = fs::set_permissions(tmp_dir, fs::Permissions::from_mode(0o700));
+    let deb_path = tmp_dir
+        .join(format!(
+            "i915-sriov-dkms-{}-{}-{}.deb",
+            std::process::id(),
+            now_stamp_with_nanos(),
+            release
+        ))
+        .to_string_lossy()
+        .into_owned();
     let file_name = format!("i915-sriov-dkms_{}_amd64.deb", release);
     println!("正在从官方 release 下载 {}...", file_name);
     let url = format!(

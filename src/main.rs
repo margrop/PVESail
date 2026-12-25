@@ -232,6 +232,13 @@ mod tests {
         assert!(kernel::valid_kernel_package_name("proxmox-headers-6.8.12-4-pve"));
         assert!(!kernel::valid_kernel_package_name("pve-kernel-6.8 evil"));
         assert!(!kernel::valid_kernel_package_name("linux-image-generic"));
+        assert!(kernel::valid_iface_name("vmbr0"));
+        assert!(kernel::valid_iface_name("enp1s0.100"));
+        assert!(!kernel::valid_iface_name("all"));
+        assert!(!kernel::valid_iface_name("default"));
+        assert!(!kernel::valid_iface_name("../etc"));
+        assert!(kernel::valid_kernel_pin_version("6.14.8-2-pve"));
+        assert!(!kernel::valid_kernel_pin_version("--force"));
     }
 
     #[test]
