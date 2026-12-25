@@ -8,9 +8,10 @@ mkdir -p -m 0700 /run/pvesail
 lock="/run/pvesail/overview-baseline-cache.lock"
 exec 9>"$lock"
 flock -n 9 || exit 0
-tmp="$(mktemp "${cache}.tmp.XXXXXX")"
 old="$(mktemp "${cache}.old.XXXXXX")"
-trap 'rm -f "$old" "$tmp"' EXIT
+sample_tmp=""
+tmp=""
+trap 'rm -f "$old" "$tmp" "$sample_tmp"' EXIT
 [ -r "$cache" ] && cp "$cache" "$old" || : > "$old"
 
 old_num() {
@@ -40,8 +41,7 @@ read_first_number() {
 }
 
 sample_once() {
-    sample_tmp="$(mktemp /run/pvesail-baseline.XXXXXX)"
-    saw_sysfs_fan=0
+    sample_tmp="$(mktemp /run/pvesail/baseline-sample.XXXXXX)"
     {
         for d in /sys/devices/system/cpu/cpu[0-9]*; do
             [ -d "$d" ] || continue
@@ -61,10 +61,9 @@ sample_once() {
             rpm="$(cat "$f" 2>/dev/null || true)"
             case "$rpm" in ""|*[!0-9]*) continue ;; esac
             [ "$rpm" -gt 0 ] || continue
-            saw_sysfs_fan=1
             label_file="$(dirname "$f")/$(basename "$f" _input)_label"
             if [ -r "$label_file" ]; then
-                label="$(cat "$label_file" 2>/dev/null || true)"
+                label="$(tr '\r\n:' '   ' < "$label_file" 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' || true)"
             else
                 label="$(basename "$f" _input)"
             fi
@@ -83,6 +82,7 @@ sample_once() {
         done
     } > "$sample_tmp"
     if [ -s "$sample_tmp" ]; then
+        tmp="$(mktemp "${cache}.tmp.XXXXXX")"
         sort -u "$old" "$sample_tmp" | awk -F': ' '
             function num(v) { sub(/ .*/, "", v); return v + 0 }
             $1 != "" {
@@ -97,9 +97,11 @@ sample_once() {
         ' | sort > "$tmp"
         chmod 0644 "$tmp"
         mv "$tmp" "$cache"
+        tmp=""
         cp "$cache" "$old"
     fi
     rm -f "$sample_tmp"
+    sample_tmp=""
 }
 
 boot_uptime="$(awk '{ print int($1) }' /proc/uptime 2>/dev/null || echo 999999)"

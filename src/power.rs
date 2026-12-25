@@ -173,10 +173,18 @@ pub fn calculate_powercap_watts(
             let delta = if a.energy_uj >= b.energy_uj {
                 a.energy_uj - b.energy_uj
             } else {
-                if a.max_uj == 0 || b.max_uj == 0 {
+                let max_uj = if b.max_uj > 0 { b.max_uj } else { a.max_uj };
+                if max_uj == 0 {
                     return Err(format!("{} 计数器回绕但缺少有效最大值", a.id));
                 }
-                (a.max_uj - b.energy_uj).saturating_add(a.energy_uj)
+                let tail = max_uj.checked_sub(b.energy_uj).ok_or_else(|| {
+                    format!(
+                        "{} 计数器回绕异常（读数 {} 超过最大值 {}）",
+                        a.id, b.energy_uj, max_uj
+                    )
+                })?;
+                tail.checked_add(a.energy_uj)
+                    .ok_or_else(|| format!("{} 计数器回绕求和溢出", a.id))?
             };
             total_uj = total_uj
                 .checked_add(delta)
@@ -263,14 +271,10 @@ pub fn print_overview_package_power() -> Result<(), String> {
     Ok(())
 }
 
-#[allow(dead_code)]
-const POWER_SERVICE: &str = "# Managed by PVESail: bounded package power cache\n[Unit]\nDescription=PVESail CPU package power sampler\nPartOf=pvesail-package-power.timer\n\n[Service]\nType=exec\nRuntimeDirectory=pvesail-power\nRuntimeDirectoryMode=0755\nExecStartPre=/usr/local/bin/pvesail --cache-package-power\nExecStart=/usr/local/bin/pvesail --watch-package-power\nTimeoutStartSec=10\n";
-#[allow(dead_code)]
-const POWER_TIMER: &str = "# Managed by PVESail: bounded package power cache\n[Unit]\nDescription=Refresh PVESail CPU power sample\n\n[Timer]\nOnBootSec=5s\nOnUnitInactiveSec=5s\nAccuracySec=1s\nUnit=pvesail-package-power.service\n\n[Install]\nWantedBy=timers.target\n";
-#[allow(dead_code)]
-const POWER_SERVICE_ONESHOT: &str = "# Managed by PVESail: bounded package power cache\n[Unit]\nDescription=PVESail CPU package power sample\n\n[Service]\nType=oneshot\nExecStart=/usr/local/bin/pvesail --cache-package-power\nTimeoutStartSec=5\n";
+pub const POWER_SERVICE: &str = "# Managed by PVESail: bounded package power cache\n[Unit]\nDescription=PVESail CPU package power sampler\nPartOf=pvesail-package-power.timer\n\n[Service]\nType=exec\nRuntimeDirectory=pvesail-power\nRuntimeDirectoryMode=0755\nExecStartPre=/usr/local/bin/pvesail --cache-package-power\nExecStart=/usr/local/bin/pvesail --watch-package-power\nRestart=on-failure\nRestartSec=5s\nTimeoutStartSec=10\n";
+pub const POWER_TIMER: &str = "# Managed by PVESail: bounded package power cache\n[Unit]\nDescription=Refresh PVESail CPU power sample\n\n[Timer]\nOnBootSec=5s\nOnUnitInactiveSec=5s\nAccuracySec=1s\nUnit=pvesail-package-power.service\n\n[Install]\nWantedBy=timers.target\n";
+pub const POWER_SERVICE_ONESHOT: &str = "# Managed by PVESail: bounded package power cache\n[Unit]\nDescription=PVESail CPU package power sample\n\n[Service]\nType=oneshot\nExecStart=/usr/local/bin/pvesail --cache-package-power\nTimeoutStartSec=5\n";
 
-#[allow(dead_code)]
 pub fn install_package_power_cache_at(backup_root: &str) -> Result<String, String> {
     let service_path = "/etc/systemd/system/pvesail-package-power.service";
     let timer_path = "/etc/systemd/system/pvesail-package-power.timer";
@@ -328,10 +332,13 @@ pub fn install_package_power_cache_at(backup_root: &str) -> Result<String, Strin
         Ok(())
     })();
     if let Err(e) = res {
-        let _ = restore_file_snapshots(&snapshots);
+        let rb = restore_file_snapshots(&snapshots);
         let _ = run_live("systemctl", &["daemon-reload"], &[]);
         let _ = backup_root;
-        return Err(format!("{}；功耗服务回滚异常", e));
+        return match rb {
+            Ok(()) => Err(format!("{}（已回滚功耗服务配置）", e)),
+            Err(re) => Err(format!("{}；功耗服务回滚异常：{}", e, re)),
+        };
     }
     Ok("package-power-cache".to_string())
 }

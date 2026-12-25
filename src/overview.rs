@@ -823,13 +823,18 @@ pub fn install_overview_deps() -> Result<(), String> {
 pub fn install_overview_caches() -> Result<(), String> {
     install_overview_baseline_cache_timer()?;
     install_disk_smart_cache_timer()?;
+    if Path::new("/usr/local/bin/pvesail").is_file() {
+        if let Err(e) = crate::power::install_package_power_cache_at(crate::util::BACKUP_DIR) {
+            eprintln!("提示：封装功耗缓存服务安装未完成（{}）", e);
+        }
+    }
     Ok(())
 }
 
-const BASELINE_SERVICE: &str = "[Unit]\nDescription=PVESail overview baseline max cache\n\n[Service]\nType=oneshot\nExecStart=/usr/local/lib/pvesail/overview-baseline-cache.sh\n";
-const BASELINE_TIMER: &str = "[Unit]\nDescription=Refresh PVESail overview baseline max cache\n\n[Timer]\nOnBootSec=20s\nOnUnitActiveSec=10min\nAccuracySec=30s\nUnit=pvesail-overview-baseline-cache.service\n\n[Install]\nWantedBy=timers.target\n";
-const DISK_SERVICE: &str = "[Unit]\nDescription=PVESail disk SMART cache\n\n[Service]\nType=oneshot\nExecStart=/usr/local/lib/pvesail/disk-smart-cache.sh\n";
-const DISK_TIMER: &str = "[Unit]\nDescription=Refresh PVESail disk SMART cache\n\n[Timer]\nOnBootSec=30s\nOnUnitActiveSec=5min\nAccuracySec=30s\nUnit=pvesail-disk-smart-cache.service\n\n[Install]\nWantedBy=timers.target\n";
+pub const BASELINE_SERVICE: &str = "# Managed by PVESail: overview baseline max cache\n[Unit]\nDescription=PVESail overview baseline max cache\n\n[Service]\nType=oneshot\nExecStart=/usr/local/lib/pvesail/overview-baseline-cache.sh\n";
+pub const BASELINE_TIMER: &str = "# Managed by PVESail: overview baseline max cache\n[Unit]\nDescription=Refresh PVESail overview baseline max cache\n\n[Timer]\nOnBootSec=20s\nOnUnitActiveSec=10min\nAccuracySec=30s\nUnit=pvesail-overview-baseline-cache.service\n\n[Install]\nWantedBy=timers.target\n";
+pub const DISK_SERVICE: &str = "# Managed by PVESail: disk SMART cache\n[Unit]\nDescription=PVESail disk SMART cache\n\n[Service]\nType=oneshot\nExecStart=/usr/local/lib/pvesail/disk-smart-cache.sh\n";
+pub const DISK_TIMER: &str = "# Managed by PVESail: disk SMART cache\n[Unit]\nDescription=Refresh PVESail disk SMART cache\n\n[Timer]\nOnBootSec=30s\nOnUnitActiveSec=5min\nAccuracySec=30s\nUnit=pvesail-disk-smart-cache.service\n\n[Install]\nWantedBy=timers.target\n";
 
 pub fn install_overview_baseline_cache_timer() -> Result<(), String> {
     let script = "/usr/local/lib/pvesail/overview-baseline-cache.sh";
@@ -855,7 +860,7 @@ pub fn install_disk_smart_cache_timer() -> Result<(), String> {
     write_file_atomic(timer, DISK_TIMER.as_bytes(), 0o644)?;
     run_live("systemctl", &["daemon-reload"], &[])?;
     run_live("systemctl", &["enable", "--now", "pvesail-disk-smart-cache.timer"], &[])?;
-    let _ = run_live("systemctl", &["start", "--now", "pvesail-disk-smart-cache.service"], &[]);
+    let _ = run_live("systemctl", &["start", "--no-block", "pvesail-disk-smart-cache.service"], &[]);
     Ok(())
 }
 
@@ -1052,13 +1057,19 @@ pub fn apply_subscription_notice_patch(_a: &mut App) -> Result<Option<String>, S
     let snapshots = capture_file_snapshots(&files)?;
     let mut js = fs::read_to_string(PROXMOXLIB_JS).map_err(|e| e.to_string())?;
     let mut backup: Option<String> = None;
+    let ensure_backup = |backup: &mut Option<String>| -> Result<(), String> {
+        if backup.is_none() {
+            *backup = Some(backup_files("subscription-notice", &[PROXMOXLIB_JS.to_string(), INDEX_TPL.to_string()])?);
+        }
+        Ok(())
+    };
 
     let sub_begin = "PVESAIL_BEGIN_SUBSCRIPTION_NOTICE";
     if !js.contains(sub_begin) {
         if !js.contains("No valid subscription") {
             return Err("登录订阅弹窗补丁缺失".to_string());
         }
-        backup = Some(backup_files("subscription-notice", &[PROXMOXLIB_JS.to_string()])?);
+        ensure_backup(&mut backup)?;
         let re = Regex::new(r#"(?s)(\n[ \t]*)(Ext\.Msg\.show\(\{\s*title:\s*gettext\(['"]No valid subscription['"]\),)"#).unwrap();
         let new_js = re
             .replace_all(&js, "${1}// PVESAIL_BEGIN_SUBSCRIPTION_NOTICE${1}return;${1}// PVESAIL_END_SUBSCRIPTION_NOTICE${1}${2}")
@@ -1072,7 +1083,7 @@ pub fn apply_subscription_notice_patch(_a: &mut App) -> Result<Option<String>, S
         let canon = "// PVESAIL_BEGIN_SUBSCRIPTION_NOTICE\n                        return;\n                        // PVESAIL_END_SUBSCRIPTION_NOTICE";
         let new_js = re.replace_all(&js, canon).into_owned();
         if new_js != js {
-            backup = Some(backup_files("subscription-notice", &[PROXMOXLIB_JS.to_string()])?);
+            ensure_backup(&mut backup)?;
             js = new_js;
         }
     }
@@ -1082,7 +1093,7 @@ pub fn apply_subscription_notice_patch(_a: &mut App) -> Result<Option<String>, S
         if !js.contains("Non production-ready repository enabled") {
             return Err("仓库黄色提示补丁缺失".to_string());
         }
-        backup = Some(backup_files("subscription-notice", &[PROXMOXLIB_JS.to_string()])?);
+        ensure_backup(&mut backup)?;
         let re = Regex::new(r#"(?s)(\} else if \(status === 'non-production'\) \{\s*)return \(\s*fmt\(getUpdates, 'check-circle good'\)\s*\+\s*' '\s*\+\s*fmt\(\s*gettext\('Non production-ready repository enabled!'\),\s*'exclamation-circle warning',\s*\)\s*\);"#).unwrap();
         let canon = "${1}// PVESAIL_BEGIN_REPO_STATUS_NOTICE\n                return fmt(`$${product} 更新`, 'check-circle good');\n                // PVESAIL_END_REPO_STATUS_NOTICE";
         let new_js = re.replace_all(&js, canon).into_owned();
@@ -1095,23 +1106,28 @@ pub fn apply_subscription_notice_patch(_a: &mut App) -> Result<Option<String>, S
         let canon = "// PVESAIL_BEGIN_REPO_STATUS_NOTICE\n                return fmt(`$${product} 更新`, 'check-circle good');\n                // PVESAIL_END_REPO_STATUS_NOTICE";
         let new_js = re.replace_all(&js, canon).into_owned();
         if new_js != js {
-            backup = Some(backup_files("subscription-notice", &[PROXMOXLIB_JS.to_string()])?);
+            ensure_backup(&mut backup)?;
             js = new_js;
         }
     }
 
     if let Some(index_backup) = ensure_proxmox_lib_cache_buster()? {
-        backup = Some(index_backup);
+        if backup.is_none() {
+            backup = Some(index_backup);
+        }
     }
-    if let Err(e) = fs::write(PROXMOXLIB_JS, js.as_bytes()) {
+    if let Err(e) = write_file_atomic(PROXMOXLIB_JS, js.as_bytes(), 0o644) {
         let _ = restore_file_snapshots(&snapshots);
-        return Err(e.to_string());
+        return Err(e);
     }
     if let Err(e) = restart_pve_web_services(&["pveproxy"]) {
         let _ = restore_file_snapshots(&snapshots);
         return Err(e);
     }
-    write_state_event("subscription-and-repo-notice-disabled", "no-backup");
+    write_state_event(
+        "subscription-and-repo-notice-disabled",
+        backup.as_deref().unwrap_or("no-backup"),
+    );
     Ok(backup)
 }
 
@@ -1499,20 +1515,28 @@ pub fn restore_latest_overview(a: &mut App) -> Result<(), String> {
         return Err("备份不含可恢复的概要文件".to_string());
     }
     // Disable and remove all PVESail overview cache units and helper scripts.
-    for (unit, unit_file, header) in [
-        ("pvesail-package-power.timer", "/etc/systemd/system/pvesail-package-power.timer", "# Managed by PVESail: bounded package power cache\n"),
-        ("pvesail-package-power.service", "/etc/systemd/system/pvesail-package-power.service", "# Managed by PVESail: bounded package power cache\n"),
-        ("pvesail-overview-baseline-cache.timer", "/etc/systemd/system/pvesail-overview-baseline-cache.timer", "# Managed by PVESail:"),
-        ("pvesail-overview-baseline-cache.service", "/etc/systemd/system/pvesail-overview-baseline-cache.service", "# Managed by PVESail:"),
-        ("pvesail-disk-smart-cache.timer", "/etc/systemd/system/pvesail-disk-smart-cache.timer", "# Managed by PVESail:"),
-        ("pvesail-disk-smart-cache.service", "/etc/systemd/system/pvesail-disk-smart-cache.service", "# Managed by PVESail:"),
+    for (unit, unit_file, header, legacy_marker) in [
+        ("pvesail-package-power.timer", "/etc/systemd/system/pvesail-package-power.timer", "# Managed by PVESail: bounded package power cache\n", "Description=Refresh PVESail CPU power sample"),
+        ("pvesail-package-power.service", "/etc/systemd/system/pvesail-package-power.service", "# Managed by PVESail: bounded package power cache\n", "Description=PVESail CPU package power sample"),
+        ("pvesail-overview-baseline-cache.timer", "/etc/systemd/system/pvesail-overview-baseline-cache.timer", "# Managed by PVESail:", "Description=Refresh PVESail overview baseline max cache"),
+        ("pvesail-overview-baseline-cache.service", "/etc/systemd/system/pvesail-overview-baseline-cache.service", "# Managed by PVESail:", "Description=PVESail overview baseline max cache"),
+        ("pvesail-disk-smart-cache.timer", "/etc/systemd/system/pvesail-disk-smart-cache.timer", "# Managed by PVESail:", "Description=Refresh PVESail disk SMART cache"),
+        ("pvesail-disk-smart-cache.service", "/etc/systemd/system/pvesail-disk-smart-cache.service", "# Managed by PVESail:", "Description=PVESail disk SMART cache"),
     ] {
         let _ = run_quiet("systemctl", &["disable", "--now", unit]);
         let _ = run_quiet("systemctl", &["stop", unit]);
         if let Ok(text) = fs::read_to_string(unit_file) {
-            if text.starts_with(header) {
+            if text.starts_with(header) || text.contains(legacy_marker) {
                 let _ = fs::remove_file(unit_file);
             }
+        }
+    }
+    for helper in [
+        "/usr/local/lib/pvesail/overview-baseline-cache.sh",
+        "/usr/local/lib/pvesail/disk-smart-cache.sh",
+    ] {
+        if Path::new(helper).is_file() {
+            let _ = fs::remove_file(helper);
         }
     }
     let _ = run_quiet("systemctl", &["daemon-reload"]);

@@ -13,7 +13,7 @@ trap 'rm -f "$tmp"' EXIT
 
 {
     if command -v lsblk >/dev/null 2>&1; then
-        lsblk -bdn -o NAME,TYPE,SIZE 2>/dev/null | awk '$2 == "disk" && $3 > 0 { print $1 }' | sort | while read name; do
+        lsblk -bdn -o NAME,TYPE,SIZE 2>/dev/null | awk '$2 == "disk" && $3 > 0 { print $1 }' | sort | while IFS= read -r name; do
             case "$name" in ""|loop*|ram*|zram*|nbd*|fd*|sr*|dm-*|md*|zd*|rbd*|drbd*) continue ;; esac
             dev="/dev/$name"
             [ -b "$dev" ] || continue
@@ -43,7 +43,7 @@ trap 'rm -f "$tmp"' EXIT
                 esac
             fi
             if [ "$kind" = "NVME" ] && command -v nvme >/dev/null 2>&1; then
-                nvme smart-log "$dev" 2>/dev/null | awk -F: '
+                timeout 10s nvme smart-log "$dev" 2>/dev/null | awk -F: '
                     function trim(v) { gsub(/^[ \t]+|[ \t]+$/, "", v); return v }
                     function key_name(v) { v=tolower(trim(v)); gsub(/[ \t]+/, "_", v); return v }
                     function pct(v) { v=trim(v); sub(/%/, "", v); return v "%" }
@@ -87,7 +87,7 @@ trap 'rm -f "$tmp"' EXIT
                 '
             fi
             if command -v smartctl >/dev/null 2>&1; then
-                smartctl -H -A -i "$dev" 2>/dev/null | awk '
+                timeout 10s smartctl -n standby -H -A -i "$dev" 2>/dev/null | awk '
                     function trim(v) { gsub(/^[ \t]+|[ \t]+$/, "", v); return v }
                     function after_colon(v) { sub(/^[^:]*:/, "", v); return trim(v) }
                     /^[ \t]*Device Model:/ { print "Model Number: " after_colon($0) }
@@ -129,5 +129,7 @@ trap 'rm -f "$tmp"' EXIT
     fi
 } > "$tmp"
 
-chmod 0644 "$tmp"
-mv "$tmp" "$cache"
+if [ -s "$tmp" ]; then
+    chmod 0644 "$tmp"
+    mv "$tmp" "$cache"
+fi
