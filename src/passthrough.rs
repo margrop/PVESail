@@ -2245,12 +2245,19 @@ fn format_vm_change_summary(
 
 fn rollback_vm_changes(
     vmid: &str,
-    digest: &str,
     before: &HashMap<String, String>,
     after: &HashMap<String, String>,
 ) -> Result<(), String> {
     vm_is_stopped(vmid).map_err(|e| format!("拒绝回滚：{}", e))?;
     let cfg = read_pve_vm_config(vmid)?;
+    let latest_digest = cfg
+        .get("digest")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    if latest_digest.is_empty() {
+        return Err(format!("VM {} 缺少最新 digest，无法安全回滚", vmid));
+    }
     let current = config_string_map(&cfg);
     for key in after.keys() {
         let expected_after = after.get(key).cloned().unwrap_or_default();
@@ -2266,7 +2273,14 @@ fn rollback_vm_changes(
     for key in after.keys() {
         restore.insert(key.clone(), before.get(key).cloned().unwrap_or_default());
     }
-    run_qm_set(vmid, digest, &restore)
+    run_qm_set(vmid, &latest_digest, &restore)
+}
+
+fn format_rollback_note(res: Result<(), String>) -> String {
+    match res {
+        Ok(()) => "已自动回滚 VM 配置".to_string(),
+        Err(re) => format!("自动回滚失败（{}），请根据备份手动核对", re),
+    }
 }
 
 fn apply_vm_config_transaction(
@@ -2294,14 +2308,14 @@ fn apply_vm_config_transaction(
     }
     let verify = run_combined("qm", &["showcmd", vmid, "--pretty"]);
     if let Err(e) = verify {
-        let _ = rollback_vm_changes(vmid, &digest, &backup_props, changes);
-        return Err(format!("qm showcmd 验证失败：{}", e.trim()));
+        let rb = format_rollback_note(rollback_vm_changes(vmid, &backup_props, changes));
+        return Err(format!("qm showcmd 验证失败：{}（{}；备份：{}）", e.trim(), rb, backup_dir));
     }
     let cfg_after = match read_pve_vm_config(vmid) {
         Ok(v) => v,
         Err(e) => {
-            let _ = rollback_vm_changes(vmid, &digest, &backup_props, changes);
-            return Err(format!("{}；写入未确认，不自动覆盖当前配置，请核对备份", e));
+            let rb = format_rollback_note(rollback_vm_changes(vmid, &backup_props, changes));
+            return Err(format!("{}；{}（备份：{}）", e, rb, backup_dir));
         }
     };
     let after = config_string_map(&cfg_after);
@@ -2311,12 +2325,12 @@ fn apply_vm_config_transaction(
         let want = &changes[k];
         let got = after.get(k).cloned().unwrap_or_default();
         if want.is_empty() && !got.is_empty() {
-            let _ = rollback_vm_changes(vmid, &digest, &backup_props, changes);
-            return Err(format!("VM {} 属性 {} 删除后仍存在", vmid, k));
+            let rb = format_rollback_note(rollback_vm_changes(vmid, &backup_props, changes));
+            return Err(format!("VM {} 属性 {} 删除后仍存在（{}；备份：{}）", vmid, k, rb, backup_dir));
         }
         if !want.is_empty() && got != *want {
-            let _ = rollback_vm_changes(vmid, &digest, &backup_props, changes);
-            return Err(format!("VM {} 属性 {} 写入值不匹配", vmid, k));
+            let rb = format_rollback_note(rollback_vm_changes(vmid, &backup_props, changes));
+            return Err(format!("VM {} 属性 {} 写入值不匹配（{}；备份：{}）", vmid, k, rb, backup_dir));
         }
     }
     Ok(backup_dir)
@@ -2366,8 +2380,8 @@ fn apply_vm_changes(
     });
     state.updated_at = now_rfc3339();
     if let Err(e) = save_passthrough_state(PASSTHROUGH_STATE_PATH, &mut state) {
-        let _ = rollback_vm_changes(vmid, &digest, &before_map, &after_map);
-        return Err(format!("保存直通状态失败，已尝试回滚 VM 配置：{}", e));
+        let rb = format_rollback_note(rollback_vm_changes(vmid, &before_map, &after_map));
+        return Err(format!("保存直通状态失败（{}；备份：{}）：{}", rb, backup, e));
     }
     write_state_event(
         "passthrough-vm-transaction",
