@@ -373,20 +373,18 @@ fn stock_ui(target_path: &str) -> Result<String, String> {
         now_stamp_with_nanos()
     ));
     fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
-    let tmp_str = tmp.to_string_lossy().into_owned();
-    let cmd = format!(
-        "cd '{}' && timeout 60 apt-get download '{}={}' >/dev/null 2>&1",
-        tmp_str.replace('\'', "'\"'\"'"),
-        pkg.replace('\'', "'\"'\"'"),
-        version.replace('\'', "'\"'\"'")
-    );
-    let ok = std::process::Command::new("sh")
-        .arg("-c")
-        .arg(&cmd)
+    let pkg_spec = format!("{}={}", pkg, version);
+    let ok = std::process::Command::new("timeout")
+        .current_dir(&tmp)
+        .args(["60", "apt-get", "download", &pkg_spec])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
         .status()
         .map(|s| s.success())
         .unwrap_or(false);
     if !ok {
+        let _ = fs::remove_dir_all(&tmp);
         return Err(format!("下载原版 {} 失败，检查软件源和网络后重试：apt-get download 失败", pkg));
     }
     let mut debs: Vec<PathBuf> = fs::read_dir(&tmp)
@@ -453,10 +451,11 @@ impl RemovalPlan {
             stock_ui_data.push((ui.clone(), data));
         }
         let stamp = now_stamp_with_nanos();
-        let restore_dir = std::env::temp_dir().join(format!("pvesail-removed-{}", stamp));
+        let restore_dir = PathBuf::from("/var/backups").join(format!("pvesail-removed-{}", stamp));
         fs::create_dir_all(restore_dir.join("files")).map_err(|e| e.to_string())?;
         fs::create_dir_all(restore_dir.join("state")).map_err(|e| e.to_string())?;
-        println!("卸载恢复目录：{}", restore_dir.to_string_lossy());
+        let _ = fs::set_permissions(&restore_dir, fs::Permissions::from_mode(0o700));
+        println!("卸载恢复目录（持久路径）：{}", restore_dir.to_string_lossy());
         let mut manifest = String::new();
         // Archive files and unit states.
         for item in &self.items {
@@ -579,10 +578,14 @@ fn copy_dir(src: &Path, dest: &Path) -> Result<(), String> {
     fs::create_dir_all(dest).map_err(|e| e.to_string())?;
     for e in fs::read_dir(src).map_err(|e| e.to_string())?.flatten() {
         let p = e.path();
+        let md = fs::symlink_metadata(&p).map_err(|err| err.to_string())?;
+        if md.file_type().is_symlink() {
+            continue;
+        }
         let d = dest.join(e.file_name());
-        if p.is_dir() {
+        if md.is_dir() {
             copy_dir(&p, &d)?;
-        } else {
+        } else if md.is_file() {
             fs::copy(&p, &d).map_err(|e| e.to_string())?;
         }
     }
