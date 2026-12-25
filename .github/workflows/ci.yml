@@ -1,0 +1,33 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify version metadata consistency
+        run: |
+          set -eu
+          cargo_version=$(awk '/^\[package\]/{f=1;next} /^\[/{f=0} f && /^version *=/{gsub(/"/,"",$3); print $3; exit}' Cargo.toml)
+          lock_version=$(awk '/^name = "pvesail"$/{getline; gsub(/"/,"",$3); print $3; exit}' Cargo.lock)
+          [[ $lock_version == "$cargo_version" ]] || { echo "::error::Cargo.lock ($lock_version) != Cargo.toml ($cargo_version)"; exit 1; }
+          grep -qx "version='v$cargo_version'" install.sh || { echo "::error::install.sh version mismatch"; exit 1; }
+          grep -q "version:'v$cargo_version'" telemetry/counts.js || { echo "::error::telemetry/counts.js version mismatch"; exit 1; }
+      - name: Rust test with -D warnings
+        run: RUSTFLAGS="-D warnings" cargo test --locked
+      - name: Shell syntax checks
+        run: |
+          set -eu
+          bash -n install.sh
+          bash -n site/install.sh
+          sh -n src/templates/disk_smart_cache.sh
+          sh -n src/templates/overview_baseline_cache.sh
+      - name: Telemetry unit tests
+        run: |
+          npm ci --prefix telemetry
+          node --test telemetry/counts.test.js

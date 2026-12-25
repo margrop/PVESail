@@ -164,7 +164,7 @@
                     "'": "&#39;",
                 }[ch]));
                 let heatBlock = (color, title) => {
-                    let tip = escapeHtml(title);
+                    let tip = escapeHtml(escapeHtml(title));
                     return "<span data-qtip=\"" + tip + "\" style=\"display:inline-block;width:8px;height:14px;border-radius:2px;background:" + color + ";margin:0 1.5px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.18);vertical-align:-2px;\"></span>";
                 };
                 let blockRows = (blocks, perRow) => {
@@ -179,7 +179,7 @@
                     let localMax = threadMaxFreq(thread);
                     let n = Number(freq);
                     if (!Number.isFinite(n) || !Number.isFinite(localMax) || localMax <= 0) return "#8b949e";
-                    if (n >= Math.floor(localMax)) return "#f2cc60";
+                    if (n >= Math.floor(localMax)) return "#ff6b6b";
                     if (n >= localMax * 0.7) return "#f2cc60";
                     return "#3fb950";
                 };
@@ -301,7 +301,7 @@
                     "'": "&#39;",
                 }[ch]));
                 let heatBlock = (color, title) => {
-                    let tip = escapeHtml(title);
+                    let tip = escapeHtml(escapeHtml(title));
                     return "<span data-qtip=\"" + tip + "\" style=\"display:inline-block;width:8px;height:14px;border-radius:2px;background:" + color + ";margin:0 1.5px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.18);vertical-align:-2px;\"></span>";
                 };
                 let blockRows = (blocks, perRow) => {
@@ -550,7 +550,7 @@
                     let attrs = "";
                     let style = "color:" + color + ";";
                     if (tip) {
-                        attrs = " data-qtip=\"" + escapeHtml(tip) + "\"";
+                        attrs = " data-qtip=\"" + escapeHtml(escapeHtml(tip)) + "\"";
                         style += "cursor:help;";
                     }
                     return "<span" + attrs + " style=\"" + style + "\">" + text + "</span>";

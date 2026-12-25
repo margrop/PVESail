@@ -842,7 +842,7 @@ fn select_amd_gpu_bdf() -> Result<String, String> {
 }
 
 fn require_no_managed_whole_gpu() -> Result<(), String> {
-    let st = load_passthrough_state(PASSTHROUGH_STATE_PATH).unwrap_or_default();
+    let st = load_passthrough_state(PASSTHROUGH_STATE_PATH)?;
     if st.whole_gpu.is_some() || Path::new(WHOLE_GPU_CONF).exists() {
         return Err("存在整卡 VFIO 配置，请先使用“撤销整卡 VFIO”，重启后再切换核显模式".to_string());
     }
@@ -1086,7 +1086,7 @@ fn refresh_passthrough_boot_files(kernel: &str) -> Result<(), String> {
 
 pub fn enable_iommu(a: &mut App) -> Result<(), String> {
     require_no_managed_whole_gpu()?;
-    let st = load_passthrough_state(PASSTHROUGH_STATE_PATH).unwrap_or_default();
+    let st = load_passthrough_state(PASSTHROUGH_STATE_PATH)?;
     if st.mode.contains("sriov") || st.pf.contains("sriov") || st.stage.contains("sriov") {
         return Err("检测到 PVESail 管理的 SR-IOV 状态；请从直通菜单显式执行“停用 SR-IOV”，高手推荐不会暗中拆除 VF".to_string());
     }
@@ -1127,8 +1127,22 @@ pub fn enable_iommu(a: &mut App) -> Result<(), String> {
         Ok(())
     })();
     if let Err(e) = res {
-        let _ = restore_file_snapshots(&snapshots);
-        return Err(format!("IOMMU 配置失败（备份：{}）：{}", backup, e));
+        let mut notes = Vec::new();
+        if let Err(re) = restore_file_snapshots(&snapshots) {
+            notes.push(format!("恢复文件快照失败：{}", re));
+        }
+        if let Err(be) = refresh_passthrough_boot_files(&kernel) {
+            notes.push(format!("回滚刷新 initramfs/启动项失败：{}", be));
+        }
+        if notes.is_empty() {
+            return Err(format!("IOMMU 配置失败（已回滚，备份：{}）：{}", backup, e));
+        }
+        return Err(format!(
+            "IOMMU 配置失败（回滚不完整，请勿重启；{}；备份：{}）：{}",
+            notes.join("；"),
+            backup,
+            e
+        ));
     }
     write_state_event(
         "passthrough-iommu-base-reboot-required",
@@ -1284,8 +1298,13 @@ fn whole_gpu_vm_conflicts(pf: &str, device_id: &str) -> Result<(), String> {
 }
 
 fn whole_gpu_file_paths() -> Vec<String> {
-    let mut paths = vec![WHOLE_GPU_CONF.to_string(), MODULES.to_string()];
-    for p in [GRUB, CMDLINE, PASSTHROUGH_STATE_PATH] {
+    // Always include PASSTHROUGH_STATE_PATH so a first-time rollback removes a newly created state file.
+    let mut paths = vec![
+        WHOLE_GPU_CONF.to_string(),
+        MODULES.to_string(),
+        PASSTHROUGH_STATE_PATH.to_string(),
+    ];
+    for p in [GRUB, CMDLINE] {
         if Path::new(p).exists() {
             paths.push(p.to_string());
         }
@@ -1293,7 +1312,12 @@ fn whole_gpu_file_paths() -> Vec<String> {
     paths
 }
 
-fn boot_file_transaction<F>(reason: &str, paths: &[String], mutate: F) -> Result<String, String>
+fn boot_file_transaction<F>(
+    reason: &str,
+    paths: &[String],
+    rollback_kernel: &str,
+    mutate: F,
+) -> Result<String, String>
 where
     F: FnOnce() -> Result<(), String>,
 {
@@ -1322,17 +1346,24 @@ where
     write_file_atomic(&backup_dir.join("snapshot.json").to_string_lossy(), &data, 0o644)
         .map_err(|e| format!("备份失败：{}", e))?;
     if let Err(e) = mutate() {
-        match restore_file_snapshots(&snapshots) {
-            Ok(()) => return Err(format!("{}，已回滚，备份 {}", e, backup_dir.to_string_lossy())),
-            Err(re) => {
-                return Err(format!(
-                    "{}；回滚未完整成功，请勿重启，备份：{}（{}）",
-                    e,
-                    backup_dir.to_string_lossy(),
-                    re
-                ));
+        let mut rb_errs = Vec::new();
+        if let Err(re) = restore_file_snapshots(&snapshots) {
+            rb_errs.push(re);
+        }
+        if !rollback_kernel.trim().is_empty() {
+            if let Err(be) = refresh_passthrough_boot_files(rollback_kernel) {
+                rb_errs.push(format!("回滚刷新 initramfs/启动项失败：{}", be));
             }
         }
+        if rb_errs.is_empty() {
+            return Err(format!("{}，已回滚，备份 {}", e, backup_dir.to_string_lossy()));
+        }
+        return Err(format!(
+            "{}；回滚未完整成功，请勿重启，备份：{}（{}）",
+            e,
+            backup_dir.to_string_lossy(),
+            rb_errs.join("；")
+        ));
     }
     Ok(backup_dir.to_string_lossy().into_owned())
 }
@@ -1433,7 +1464,7 @@ fn verify_whole_gpu(
 }
 
 fn whole_gpu_ready_for_assignment() -> Result<(), String> {
-    let state = load_passthrough_state(PASSTHROUGH_STATE_PATH).unwrap_or_default();
+    let state = load_passthrough_state(PASSTHROUGH_STATE_PATH)?;
     let Some(cfg) = state.whole_gpu.as_ref() else {
         return Err("尚未通过工具配置 Intel 整卡 VFIO".to_string());
     };
@@ -1445,7 +1476,7 @@ fn whole_gpu_ready_for_assignment() -> Result<(), String> {
 
 pub fn configure_intel_whole_gpu(a: &mut App) -> Result<(), String> {
     crate::util::require_amd64("Intel 整卡 VFIO 直通")?;
-    let mut state = load_passthrough_state(PASSTHROUGH_STATE_PATH).unwrap_or_default();
+    let mut state = load_passthrough_state(PASSTHROUGH_STATE_PATH)?;
     if let Some(cfg) = state.whole_gpu.as_ref() {
         if whole_gpu_managed_config(&cfg.device_id).is_ok() {
             return Err("请先撤销已管理设备的整卡 VFIO 配置".to_string());
@@ -1489,7 +1520,7 @@ pub fn configure_intel_whole_gpu(a: &mut App) -> Result<(), String> {
         return Err(ERR_CANCELLED.to_string());
     }
     let paths = whole_gpu_file_paths();
-    let backup = boot_file_transaction("whole-gpu", &paths, || {
+    let backup = boot_file_transaction("whole-gpu", &paths, &kernel, || {
         write_whole_gpu_preparation(&mut state, &candidate.device_id, &bdf, &boot_id)?;
         refresh_passthrough_boot_files(&kernel)?;
         Ok(())
@@ -1503,14 +1534,13 @@ pub fn configure_intel_whole_gpu(a: &mut App) -> Result<(), String> {
 
 pub fn verify_intel_whole_gpu(a: &mut App) -> Result<(), String> {
     crate::util::require_amd64("Intel 整卡 VFIO 验证")?;
-    let mut state = load_passthrough_state(PASSTHROUGH_STATE_PATH).unwrap_or_default();
+    let mut state = load_passthrough_state(PASSTHROUGH_STATE_PATH)?;
     let boot_id = read_trim("/proc/sys/kernel/random/boot_id");
     let config = read_trim(WHOLE_GPU_CONF);
     match verify_whole_gpu(&state, &boot_id, &config) {
         Ok(()) => {
-            if let Some(cfg) = state.whole_gpu.as_mut() {
-                cfg.boot_id = boot_id.clone();
-            }
+            // Preserve cfg.boot_id (the boot_id at configuration time) so subsequent checks
+            // in this same post-reboot session keep seeing boot_id != cfg.boot_id.
             state.stage = "verified".to_string();
             state.updated_at = now_rfc3339();
             save_passthrough_state(PASSTHROUGH_STATE_PATH, &mut state)?;
@@ -1532,7 +1562,7 @@ pub fn verify_intel_whole_gpu(a: &mut App) -> Result<(), String> {
 
 pub fn disable_intel_whole_gpu(a: &mut App) -> Result<(), String> {
     crate::util::require_amd64("Intel 整卡 VFIO 撤销")?;
-    let mut state = load_passthrough_state(PASSTHROUGH_STATE_PATH).unwrap_or_default();
+    let mut state = load_passthrough_state(PASSTHROUGH_STATE_PATH)?;
     let Some(cfg) = state.whole_gpu.clone() else {
         return Err("没有工具管理的整卡 VFIO 配置".to_string());
     };
@@ -1546,7 +1576,7 @@ pub fn disable_intel_whole_gpu(a: &mut App) -> Result<(), String> {
         return Err(ERR_CANCELLED.to_string());
     }
     let paths = whole_gpu_file_paths();
-    let backup = boot_file_transaction("whole-gpu", &paths, || {
+    let backup = boot_file_transaction("whole-gpu", &paths, &kernel, || {
         remove_whole_gpu_preparation(&mut state)?;
         refresh_passthrough_boot_files(&kernel)?;
         Ok(())
@@ -1792,10 +1822,24 @@ pub fn configure_sriov(a: &mut App) -> Result<(), String> {
         Ok(())
     })();
     if let Err(e) = res {
-        let _ = restore_file_snapshots(&snapshots);
-        return Err(e);
+        let mut rb_errs = Vec::new();
+        if let Err(re) = restore_file_snapshots(&snapshots) {
+            rb_errs.push(re);
+        }
+        if let Err(be) = refresh_passthrough_boot_files(&target_kernel) {
+            rb_errs.push(format!("回滚刷新 initramfs/启动项失败：{}", be));
+        }
+        if rb_errs.is_empty() {
+            return Err(format!("{}（已回滚，备份：{}）", e, backup));
+        }
+        return Err(format!(
+            "{}（回滚不完整，请勿重启；{}；备份：{}）",
+            e,
+            rb_errs.join("；"),
+            backup
+        ));
     }
-    let mut state = load_passthrough_state(PASSTHROUGH_STATE_PATH).unwrap_or_default();
+    let mut state = load_passthrough_state(PASSTHROUGH_STATE_PATH)?;
     state.version = 1;
     state.mode = "sriov".to_string();
     state.stage = "reboot-required".to_string();
@@ -1825,7 +1869,7 @@ pub fn configure_sriov(a: &mut App) -> Result<(), String> {
 pub fn configure_whole_gpu_mode(a: &mut App, purge_dkms: bool) -> Result<(), String> {
     crate::util::require_amd64("Intel 核显 SR-IOV 停用")?;
     require_no_managed_whole_gpu()?;
-    let mut state = load_passthrough_state(PASSTHROUGH_STATE_PATH).unwrap_or_default();
+    let mut state = load_passthrough_state(PASSTHROUGH_STATE_PATH)?;
     let devices = intel_graphics_sriov_devices("/sys/bus/pci/devices");
     let running = command_output("uname", &["-r"]).trim().to_string();
     let pf = supported_intel_pf_for_kernel(&devices, &running)?;
@@ -1892,11 +1936,25 @@ pub fn configure_whole_gpu_mode(a: &mut App, purge_dkms: bool) -> Result<(), Str
         Ok(())
     })();
     if let Err(e) = res {
-        let _ = restore_file_snapshots(&snapshots);
-        return Err(e);
+        let mut rb_errs = Vec::new();
+        if let Err(re) = restore_file_snapshots(&snapshots) {
+            rb_errs.push(re);
+        }
+        if let Err(be) = refresh_passthrough_boot_files(&target_kernel) {
+            rb_errs.push(format!("回滚刷新 initramfs/启动项失败：{}", be));
+        }
+        if rb_errs.is_empty() {
+            return Err(format!("{}（已回滚，备份：{}）", e, backup));
+        }
+        return Err(format!(
+            "{}（回滚不完整，请勿重启；{}；备份：{}）",
+            e,
+            rb_errs.join("；"),
+            backup
+        ));
     }
     state.version = 1;
-    state.mode = "whole-gpu".to_string();
+    state.mode = "host".to_string();
     state.stage = "reboot-required".to_string();
     state.pf = pf.bdf.clone();
     state.device_id = pf.device_id.clone();
@@ -2003,7 +2061,7 @@ fn i915_sriov_status_text() -> String {
 }
 
 fn sriov_state_ready_for_vf(vf: &str) -> Result<(), String> {
-    let state = load_passthrough_state(PASSTHROUGH_STATE_PATH).unwrap_or_default();
+    let state = load_passthrough_state(PASSTHROUGH_STATE_PATH)?;
     if state.stage != "verified" || state.mode != "sriov" {
         return Err(format!(
             "SR-IOV 尚未通过重启后硬验证（当前 stage={}），禁止分配 VF",
@@ -2048,7 +2106,13 @@ fn sriov_state_ready_for_vf(vf: &str) -> Result<(), String> {
 
 fn extended_i915_sriov_status_text() -> String {
     let mut out = i915_sriov_status_text();
-    let mut state = load_passthrough_state(PASSTHROUGH_STATE_PATH).unwrap_or_default();
+    let mut state = match load_passthrough_state(PASSTHROUGH_STATE_PATH) {
+        Ok(s) => s,
+        Err(e) => {
+            out.push_str(&format!("\n\nPVESail staged state:\n  读取失败：{}\n", e));
+            return out;
+        }
+    };
     let running = command_output("uname", &["-r"]).trim().to_string();
     let next_kernel = detected_next_boot_kernel();
     let unset = |v: &str| if v.is_empty() { "unset".to_string() } else { v.to_string() };
@@ -2212,8 +2276,7 @@ fn run_qm_set(vmid: &str, digest: &str, changes: &HashMap<String, String>) -> Re
             args.push("--delete".to_string());
             args.push(k.clone());
         } else {
-            args.push(format!("--{}", k));
-            args.push(v.clone());
+            args.push(format!("--{}={}", k, v));
         }
     }
     let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
@@ -2280,6 +2343,7 @@ fn rollback_vm_changes(
     vmid: &str,
     before: &HashMap<String, String>,
     after: &HashMap<String, String>,
+    strict_after_check: bool,
 ) -> Result<(), String> {
     vm_is_stopped(vmid).map_err(|e| format!("拒绝回滚：{}", e))?;
     let cfg = read_pve_vm_config(vmid)?;
@@ -2291,15 +2355,17 @@ fn rollback_vm_changes(
     if latest_digest.is_empty() {
         return Err(format!("VM {} 缺少最新 digest，无法安全回滚", vmid));
     }
-    let current = config_string_map(&cfg);
-    for key in after.keys() {
-        let expected_after = after.get(key).cloned().unwrap_or_default();
-        let cur = current.get(key).cloned().unwrap_or_default();
-        if cur != expected_after {
-            return Err(format!(
-                "VM {} 属性 {} 已变化，拒绝覆盖外部修改；请核对备份",
-                vmid, key
-            ));
+    if strict_after_check {
+        let current = config_string_map(&cfg);
+        for key in after.keys() {
+            let expected_after = after.get(key).cloned().unwrap_or_default();
+            let cur = current.get(key).cloned().unwrap_or_default();
+            if cur != expected_after {
+                return Err(format!(
+                    "VM {} 属性 {} 已变化，拒绝覆盖外部修改；请核对备份",
+                    vmid, key
+                ));
+            }
         }
     }
     let mut restore = HashMap::new();
@@ -2341,13 +2407,13 @@ fn apply_vm_config_transaction(
     }
     let verify = run_combined("qm", &["showcmd", vmid, "--pretty"]);
     if let Err(e) = verify {
-        let rb = format_rollback_note(rollback_vm_changes(vmid, &backup_props, changes));
+        let rb = format_rollback_note(rollback_vm_changes(vmid, &backup_props, changes, false));
         return Err(format!("qm showcmd 验证失败：{}（{}；备份：{}）", e.trim(), rb, backup_dir));
     }
     let cfg_after = match read_pve_vm_config(vmid) {
         Ok(v) => v,
         Err(e) => {
-            let rb = format_rollback_note(rollback_vm_changes(vmid, &backup_props, changes));
+            let rb = format_rollback_note(rollback_vm_changes(vmid, &backup_props, changes, false));
             return Err(format!("{}；{}（备份：{}）", e, rb, backup_dir));
         }
     };
@@ -2358,11 +2424,11 @@ fn apply_vm_config_transaction(
         let want = &changes[k];
         let got = after.get(k).cloned().unwrap_or_default();
         if want.is_empty() && !got.is_empty() {
-            let rb = format_rollback_note(rollback_vm_changes(vmid, &backup_props, changes));
+            let rb = format_rollback_note(rollback_vm_changes(vmid, &backup_props, changes, false));
             return Err(format!("VM {} 属性 {} 删除后仍存在（{}；备份：{}）", vmid, k, rb, backup_dir));
         }
         if !want.is_empty() && got != *want {
-            let rb = format_rollback_note(rollback_vm_changes(vmid, &backup_props, changes));
+            let rb = format_rollback_note(rollback_vm_changes(vmid, &backup_props, changes, false));
             return Err(format!("VM {} 属性 {} 写入值不匹配（{}；备份：{}）", vmid, k, rb, backup_dir));
         }
     }
@@ -2396,7 +2462,7 @@ fn apply_vm_changes(
             ));
         }
     };
-    let mut state = load_passthrough_state(PASSTHROUGH_STATE_PATH).unwrap_or_default();
+    let mut state = load_passthrough_state(PASSTHROUGH_STATE_PATH)?;
     let mut before_map = HashMap::new();
     let mut after_map = HashMap::new();
     for k in changes.keys() {
@@ -2413,7 +2479,7 @@ fn apply_vm_changes(
     });
     state.updated_at = now_rfc3339();
     if let Err(e) = save_passthrough_state(PASSTHROUGH_STATE_PATH, &mut state) {
-        let rb = format_rollback_note(rollback_vm_changes(vmid, &before_map, &after_map));
+        let rb = format_rollback_note(rollback_vm_changes(vmid, &before_map, &after_map, true));
         return Err(format!("保存直通状态失败（{}；备份：{}）：{}", rb, backup, e));
     }
     write_state_event(
@@ -2604,7 +2670,7 @@ pub fn vm_gpu_wizard(a: &mut App) -> Result<(), String> {
                         return Err(format!("整卡模式不能选择 VF：{}", bdf));
                     }
                     whole_gpu_ready_for_assignment()?;
-                    let state = load_passthrough_state(PASSTHROUGH_STATE_PATH).unwrap_or_default();
+                    let state = load_passthrough_state(PASSTHROUGH_STATE_PATH)?;
                     if let Some(cfg) = state.whole_gpu.as_ref() {
                         if cfg.bdf != bdf {
                             return Err(format!("所选设备不是已通过验证的整卡 VFIO 设备：{}", bdf));
@@ -2827,7 +2893,7 @@ pub fn synology_usb_menu(a: &mut App) -> Result<(), String> {
                 }
                 let cfg = read_pve_vm_config(&vmid)?;
                 let args = cfg.get("args").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let mut st = load_passthrough_state(PASSTHROUGH_STATE_PATH).unwrap_or_default();
+                let mut st = load_passthrough_state(PASSTHROUGH_STATE_PATH)?;
                 if let Some(old) = st.synology.get(&vmid).cloned() {
                     if !old.pending_action.is_empty() {
                         let reconciled = reconcile_managed_vm_args(&args, &old)
@@ -2846,8 +2912,9 @@ pub fn synology_usb_menu(a: &mut App) -> Result<(), String> {
                     }
                 }
                 let img = safe_synology_image(&a.prompt("请输入 raw img 文件绝对路径"))?;
-                let st_now = load_passthrough_state(PASSTHROUGH_STATE_PATH).unwrap_or_default();
-                let current_args = cfg.get("args").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let st_now = load_passthrough_state(PASSTHROUGH_STATE_PATH)?;
+                let cfg_latest = read_pve_vm_config(&vmid)?;
+                let current_args = cfg_latest.get("args").and_then(|v| v.as_str()).unwrap_or("").to_string();
                 let mut base = current_args.clone();
                 if let Some(old) = st_now.synology.get(&vmid) {
                     if !old.segment.is_empty() && current_args.contains(&old.segment) {
@@ -2866,7 +2933,7 @@ pub fn synology_usb_menu(a: &mut App) -> Result<(), String> {
                     format!("{} {}", base.trim(), segment)
                 };
                 validate_raw_vm_args(&new_args)?;
-                let mut st = load_passthrough_state(PASSTHROUGH_STATE_PATH).unwrap_or_default();
+                let mut st = load_passthrough_state(PASSTHROUGH_STATE_PATH)?;
                 let prev = st.synology.get(&vmid).cloned();
                 st.synology.insert(
                     vmid.clone(),
@@ -2885,14 +2952,24 @@ pub fn synology_usb_menu(a: &mut App) -> Result<(), String> {
                 ch.insert("args".to_string(), new_args);
                 let res = apply_vm_changes(a, &vmid, "synology-usb", &ch);
                 if let Err(e) = res {
-                    let mut st = load_passthrough_state(PASSTHROUGH_STATE_PATH).unwrap_or_default();
-                    if let Some(m) = st.synology.get_mut(&vmid) {
-                        m.pending_action = "remove".to_string();
+                    if let Ok(mut st) = load_passthrough_state(PASSTHROUGH_STATE_PATH) {
+                        if e == ERR_CANCELLED {
+                            match prev {
+                                Some(p) => {
+                                    st.synology.insert(vmid.clone(), p);
+                                }
+                                None => {
+                                    st.synology.remove(&vmid);
+                                }
+                            }
+                        } else if let Some(m) = st.synology.get_mut(&vmid) {
+                            m.pending_action = "remove".to_string();
+                        }
+                        let _ = save_passthrough_state(PASSTHROUGH_STATE_PATH, &mut st);
                     }
-                    let _ = save_passthrough_state(PASSTHROUGH_STATE_PATH, &mut st);
                     return Err(e);
                 }
-                let mut st = load_passthrough_state(PASSTHROUGH_STATE_PATH).unwrap_or_default();
+                let mut st = load_passthrough_state(PASSTHROUGH_STATE_PATH)?;
                 if let Some(m) = st.synology.get_mut(&vmid) {
                     m.pending_action.clear();
                     m.previous_segment = current_args;
@@ -2909,7 +2986,7 @@ pub fn synology_usb_menu(a: &mut App) -> Result<(), String> {
                 }
                 let cfg = read_pve_vm_config(&vmid)?;
                 let args = cfg.get("args").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let st = load_passthrough_state(PASSTHROUGH_STATE_PATH).unwrap_or_default();
+                let st = load_passthrough_state(PASSTHROUGH_STATE_PATH)?;
                 let Some(old) = st.synology.get(&vmid).cloned() else {
                     return Err(format!("VM {} 没有 PVESail 管理的群晖参数段", vmid));
                 };
@@ -2918,7 +2995,7 @@ pub fn synology_usb_menu(a: &mut App) -> Result<(), String> {
                 }
                 let new_args = remove_managed_args_segment(&args, &old.segment)?;
                 validate_raw_vm_args(&new_args)?;
-                let mut st = load_passthrough_state(PASSTHROUGH_STATE_PATH).unwrap_or_default();
+                let mut st = load_passthrough_state(PASSTHROUGH_STATE_PATH)?;
                 if let Some(m) = st.synology.get_mut(&vmid) {
                     m.pending_action = "remove".to_string();
                     m.previous_segment = args.clone();
@@ -2929,9 +3006,15 @@ pub fn synology_usb_menu(a: &mut App) -> Result<(), String> {
                 ch.insert("args".to_string(), new_args);
                 let res = apply_vm_changes(a, &vmid, "synology-usb-remove", &ch);
                 if let Err(e) = res {
+                    if e == ERR_CANCELLED {
+                        if let Ok(mut st) = load_passthrough_state(PASSTHROUGH_STATE_PATH) {
+                            st.synology.insert(vmid.clone(), old);
+                            let _ = save_passthrough_state(PASSTHROUGH_STATE_PATH, &mut st);
+                        }
+                    }
                     return Err(e);
                 }
-                let mut st = load_passthrough_state(PASSTHROUGH_STATE_PATH).unwrap_or_default();
+                let mut st = load_passthrough_state(PASSTHROUGH_STATE_PATH)?;
                 st.synology.remove(&vmid);
                 st.updated_at = now_rfc3339();
                 save_passthrough_state(PASSTHROUGH_STATE_PATH, &mut st)?;
@@ -3330,14 +3413,14 @@ fn amd_gpu_reset_hook_wizard(a: &mut App) -> Result<(), String> {
         return Err(ERR_CANCELLED.to_string());
     }
     let conf = format!("/etc/pve/qemu-server/{}.conf", vmid);
-    let files = vec![conf.clone(), snippet.clone()];
-    let snapshots = capture_file_snapshots(&files)?;
-    let backup = backup_files("amd-gpu-reset-hook", &files)?;
+    let backup = backup_files("amd-gpu-reset-hook", &[conf, snippet.clone()])?;
+    // Only snapshot the snippet file; VM config rollback is handled by qm + digest in apply_vm_changes.
+    let snippet_snaps = capture_file_snapshots(&[snippet.clone()])?;
     write_file_atomic(&snippet, script.as_bytes(), 0o755)?;
     let mut ch = HashMap::new();
     ch.insert("hookscript".to_string(), uri);
     if let Err(e) = apply_vm_changes(a, &vmid, "amd-gpu-reset-hook", &ch) {
-        let _ = restore_file_snapshots(&snapshots);
+        let _ = restore_file_snapshots(&snippet_snaps);
         return Err(e);
     }
     write_state_event(

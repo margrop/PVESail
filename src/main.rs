@@ -488,4 +488,97 @@ mod tests {
         assert!(cpu::apply_cpusettings_at(&[dir], &bad).is_err());
         let _ = std::fs::remove_dir_all(&base);
     }
+
+    #[test]
+    fn powercap_wraparound_handles_normal_and_rejects_underflow() {
+        let before = vec![power::PowercapReading {
+            id: "intel-rapl:0".to_string(),
+            energy_uj: 900,
+            max_uj: 1000,
+        }];
+        let after = vec![power::PowercapReading {
+            id: "intel-rapl:0".to_string(),
+            energy_uj: 200,
+            max_uj: 1000,
+        }];
+        let watts = power::calculate_powercap_watts(&before, &after, 1.0).unwrap();
+        assert!((watts - 0.0003).abs() < 1e-9);
+
+        let bad_before = vec![power::PowercapReading {
+            id: "intel-rapl:0".to_string(),
+            energy_uj: 2000,
+            max_uj: 1000,
+        }];
+        assert!(power::calculate_powercap_watts(&bad_before, &after, 1.0).is_err());
+    }
+
+    #[test]
+    fn restore_file_snapshots_restores_symlink_replaced_by_regular_file() {
+        let base = std::env::temp_dir().join(format!("pvesail-symlink-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let target = base.join("real.conf");
+        let link = base.join("resolv.conf");
+        std::fs::write(&target, "nameserver 10.0.0.1\n").unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        let link_str = link.to_string_lossy().into_owned();
+        let snaps = util::capture_file_snapshots(&[link_str.clone()]).unwrap();
+        util::write_file_atomic(&link_str, b"nameserver 1.1.1.1\n", 0o644).unwrap();
+        assert!(!std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+
+        util::restore_file_snapshots(&snaps).unwrap();
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_link(&link).unwrap(), target);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn gunzip_handles_large_payload_without_deadlock() {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        let payload = vec![b'A'; 200 * 1024];
+        let mut child = Command::new("gzip")
+            .arg("-c")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let p_clone = payload.clone();
+        let t = std::thread::spawn(move || stdin.write_all(&p_clone).unwrap());
+        let output = child.wait_with_output().unwrap();
+        t.join().unwrap();
+        assert!(output.status.success());
+
+        let inflated = util::gunzip(&output.stdout, 512 * 1024).unwrap();
+        assert_eq!(inflated.len(), payload.len());
+    }
+
+    #[test]
+    fn storage_apt_kernel_and_hook_safety_guards() {
+        assert!(storage::supported_online_extend_fstype("ext4"));
+        assert!(storage::supported_online_extend_fstype("xfs"));
+        assert!(!storage::supported_online_extend_fstype("zfs"));
+        assert!(!storage::supported_online_extend_fstype(""));
+
+        assert_eq!(
+            apt::dist_upgrade_removes_core_pve("Inst foo\nRemv pve-manager [9.0]\n"),
+            Some("pve-manager".to_string())
+        );
+        assert_eq!(
+            apt::dist_upgrade_removes_core_pve("Inst foo\nRemv libfoo [1.0]\n"),
+            None
+        );
+
+        let hits = kernel::predictable_iface_references_in_interfaces(
+            "# comment enp1s0\nauto vmbr0\n\tbridge-ports enp3s0\n",
+        );
+        assert_eq!(hits, vec!["bridge-ports enp3s0".to_string()]);
+        assert!(kernel::predictable_iface_references_in_interfaces("bridge-ports eth0\n").is_empty());
+
+        let hook = passthrough::amd_gpu_reset_hook_script("105", "0000:03:00.0", "", false);
+        assert!(hook.contains("LOCK_KEY="));
+        assert!(hook.contains("exit 1"));
+    }
 }

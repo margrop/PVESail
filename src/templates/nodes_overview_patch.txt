@@ -37,50 +37,44 @@
             /usr/local/bin/pvesail --overview-package-power 2>/dev/null || true
         @);
         my $pvesail_cpufreqs = $pvesail_run_shell->(1, q{lscpu | grep -E "CPU\\(s\\) scaling MHz|CPU max MHz|CPU min MHz|CPU MHz"});
-        my $pvesail_threadfreqs = $pvesail_run_shell->(2, q@
-            awk -F": " '
-                $1 == "processor" { cpu=$2 }
-                tolower($1) == "cpu mhz" && cpu != "" {
-                    printf "pvesail_cpu%s_mhz: %s\n", cpu, $2
+        my $pvesail_threadfreqs = "";
+        if (open(my $pvesail_ci_fh, "<", "/proc/cpuinfo")) {
+            my $cur_cpu = "";
+            while (my $line = <$pvesail_ci_fh>) {
+                if ($line =~ /^processor\s*:\s*(\d+)/) {
+                    $cur_cpu = $1;
+                } elsif ($cur_cpu ne "" && $line =~ /^cpu\s+MHz\s*:\s*([0-9.]+)/i) {
+                    $pvesail_threadfreqs .= "pvesail_cpu${cur_cpu}_mhz: $1\n";
                 }
-            ' /proc/cpuinfo
-            for d in /sys/devices/system/cpu/cpu[0-9]*; do
-                [ -d "$d" ] || continue
-                cpu="${d##*/cpu}"
-                if [ -r "$d/topology/physical_package_id" ]; then
-                    pkg="$(cat "$d/topology/physical_package_id" 2>/dev/null)"
-                    case "$pkg" in ""|*[!0-9-]*) ;; *) printf "pvesail_cpu%s_package: %s\n" "$cpu" "$pkg" ;; esac
-                fi
-                cur_khz=""
-                for cur_file in "$d/cpufreq/scaling_cur_freq" "$d/cpufreq/cpuinfo_cur_freq"; do
-                    [ -r "$cur_file" ] || continue
-                    cur_khz="$(cat "$cur_file" 2>/dev/null)"
-                    case "$cur_khz" in ""|*[!0-9]*) cur_khz="" ;; esac
-                    [ -n "$cur_khz" ] && [ "$cur_khz" -gt 0 ] && break
-                done
-                if [ -n "$cur_khz" ] && [ "$cur_khz" -gt 0 ]; then
-                    awk -v cpu="$cpu" -v khz="$cur_khz" 'BEGIN { printf "pvesail_cpu%s_mhz: %.3f\n", cpu, khz / 1000 }'
-                fi
-                max_khz=""
-                for max_file in "$d/cpufreq/cpuinfo_max_freq" "$d/cpufreq/scaling_max_freq"; do
-                    [ -r "$max_file" ] || continue
-                    max_khz="$(cat "$max_file" 2>/dev/null)"
-                    case "$max_khz" in ""|*[!0-9]*) max_khz="" ;; esac
-                    [ -n "$max_khz" ] && [ "$max_khz" -gt 0 ] && break
-                done
-                if [ -n "$max_khz" ] && [ "$max_khz" -gt 0 ]; then
-                    awk -v cpu="$cpu" -v khz="$max_khz" 'BEGIN { printf "pvesail_cpu%s_max_mhz: %.3f\n", cpu, khz / 1000 }'
-                fi
-                if [ -r "$d/cpu_capacity" ]; then
-                    cap="$(cat "$d/cpu_capacity" 2>/dev/null)"
-                    case "$cap" in ""|*[!0-9]*) ;; *) printf "pvesail_cpu%s_capacity: %s\n" "$cpu" "$cap" ;; esac
-                fi
-                if [ -r "$d/topology/core_type" ]; then
-                    ctype="$(cat "$d/topology/core_type" 2>/dev/null)"
-                    case "$ctype" in ""|*[!0-9]*) ;; *) printf "pvesail_cpu%s_core_type: %s\n" "$cpu" "$ctype" ;; esac
-                fi
-            done
-        @);
+            }
+            close $pvesail_ci_fh;
+        }
+        my $pvesail_read_num = sub {
+            my ($p) = @_;
+            open(my $fh, "<", $p) or return "";
+            my $v = <$fh>;
+            close $fh;
+            return "" if !defined($v);
+            $v =~ s/^\s+|\s+$//g;
+            return ($v =~ /^-?\d+$/) ? $v : "";
+        };
+        for my $d (glob("/sys/devices/system/cpu/cpu[0-9]*")) {
+            next if !-d $d;
+            next unless $d =~ m{/cpu(\d+)$};
+            my $cpu = $1;
+            my $pkg = $pvesail_read_num->("$d/topology/physical_package_id");
+            $pvesail_threadfreqs .= "pvesail_cpu${cpu}_package: $pkg\n" if $pkg ne "";
+            my $cur_khz = $pvesail_read_num->("$d/cpufreq/scaling_cur_freq");
+            $cur_khz = $pvesail_read_num->("$d/cpufreq/cpuinfo_cur_freq") if $cur_khz eq "" || $cur_khz <= 0;
+            $pvesail_threadfreqs .= sprintf("pvesail_cpu%s_mhz: %.3f\n", $cpu, $cur_khz / 1000) if $cur_khz ne "" && $cur_khz > 0;
+            my $max_khz = $pvesail_read_num->("$d/cpufreq/cpuinfo_max_freq");
+            $max_khz = $pvesail_read_num->("$d/cpufreq/scaling_max_freq") if $max_khz eq "" || $max_khz <= 0;
+            $pvesail_threadfreqs .= sprintf("pvesail_cpu%s_max_mhz: %.3f\n", $cpu, $max_khz / 1000) if $max_khz ne "" && $max_khz > 0;
+            my $cap = $pvesail_read_num->("$d/cpu_capacity");
+            $pvesail_threadfreqs .= "pvesail_cpu${cpu}_capacity: $cap\n" if $cap ne "";
+            my $ctype = $pvesail_read_num->("$d/topology/core_type");
+            $pvesail_threadfreqs .= "pvesail_cpu${cpu}_core_type: $ctype\n" if $ctype ne "";
+        }
         $res->{cpu_info} = $pvesail_cpumodes . $pvesail_cpupowers . $pvesail_cpufreqs . $pvesail_threadfreqs;
         if (open(my $pvesail_baseline_fh, "<", "/var/lib/pvesail/overview-baseline-cache")) {
             local $/;
@@ -307,7 +301,7 @@
                         '
                     fi
                     if [ "$pvesail_cache_hit" -eq 0 ] && command -v smartctl >/dev/null 2>&1; then
-                        smartctl -H -A -i "$dev" 2>/dev/null | awk '
+                        timeout 3s smartctl -n standby -H -A -i "$dev" 2>/dev/null | awk '
                             function trim(v) { gsub(/^[ \t]+|[ \t]+$/, "", v); return v }
                             function after_colon(v) { sub(/^[^:]*:/, "", v); return trim(v) }
                             /^[ \t]*Device Model:/ { print "Model Number: " after_colon($0) }

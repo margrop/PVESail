@@ -947,11 +947,22 @@ pub fn write_frequency_limits(dirs: &[String], min_khz: Option<u64>, max_khz: Op
             let mut it = old.split(':');
             let om = it.next().unwrap_or("");
             let ox = it.next().unwrap_or("");
-            if !ox.is_empty() {
-                let _ = fs::write(max_p, format!("{}\n", ox));
-            }
-            if !om.is_empty() {
-                let _ = fs::write(min_p, format!("{}\n", om));
+            let cur_max = read_trim(max_p).parse::<u64>().unwrap_or(u64::MAX);
+            let old_min_val = om.parse::<u64>().unwrap_or(0);
+            if old_min_val > cur_max {
+                if !ox.is_empty() {
+                    let _ = fs::write(max_p, format!("{}\n", ox));
+                }
+                if !om.is_empty() {
+                    let _ = fs::write(min_p, format!("{}\n", om));
+                }
+            } else {
+                if !om.is_empty() {
+                    let _ = fs::write(min_p, format!("{}\n", om));
+                }
+                if !ox.is_empty() {
+                    let _ = fs::write(max_p, format!("{}\n", ox));
+                }
             }
         }
     };
@@ -961,18 +972,25 @@ pub fn write_frequency_limits(dirs: &[String], min_khz: Option<u64>, max_khz: Op
             let max_p = format!("{}/scaling_max_freq", dir);
             let cur_max = read_trim(&max_p).parse::<u64>().unwrap_or(u64::MAX);
             let cur_min = read_trim(&min_p).parse::<u64>().unwrap_or(0);
-            if let Some(mn) = min_khz {
-                let target_max = max_khz.unwrap_or(cur_max);
-                if mn > target_max {
-                    return Err("最小频率不能高于最大频率".to_string());
-                }
-                fs::write(&min_p, format!("{}\n", mn)).map_err(|e| e.to_string())?;
+            let target_min = min_khz.unwrap_or(cur_min);
+            let target_max = max_khz.unwrap_or(cur_max);
+            if target_min > target_max {
+                return Err("最小频率不能高于最大频率".to_string());
             }
-            if let Some(mx) = max_khz {
-                let target_min = min_khz.unwrap_or(cur_min);
-                if mx < target_min {
-                    return Err("最小频率不能高于最大频率".to_string());
+            // Write max first when raising min above current max so sysfs never rejects with EINVAL.
+            if let Some(mn) = min_khz {
+                if mn > cur_max {
+                    if let Some(mx) = max_khz {
+                        fs::write(&max_p, format!("{}\n", mx)).map_err(|e| e.to_string())?;
+                    }
+                    fs::write(&min_p, format!("{}\n", mn)).map_err(|e| e.to_string())?;
+                } else {
+                    fs::write(&min_p, format!("{}\n", mn)).map_err(|e| e.to_string())?;
+                    if let Some(mx) = max_khz {
+                        fs::write(&max_p, format!("{}\n", mx)).map_err(|e| e.to_string())?;
+                    }
                 }
+            } else if let Some(mx) = max_khz {
                 fs::write(&max_p, format!("{}\n", mx)).map_err(|e| e.to_string())?;
             }
         }

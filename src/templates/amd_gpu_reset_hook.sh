@@ -10,7 +10,8 @@ DISABLE_D3COLD=%q
 PHASE="${2:-}"
 LOG_FILE="/var/log/pvesail-amd-gpu-reset-${VMID}.log"
 LOCK_DIR="/run/pvesail"
-LOCK_FILE="${LOCK_DIR}/amd-gpu-reset-${VMID}.lock"
+LOCK_KEY="${GPU_BDF//[:.]/_}"
+LOCK_FILE="${LOCK_DIR}/amd-gpu-reset-${LOCK_KEY:-$VMID}.lock"
 
 if [ "${PVESAIL_DRY_RUN:-0}" = "1" ]; then
   printf 'pvesail amd-gpu-reset dry-run: vmid=%s phase=%s gpu=%s audio=%s\n' "$VMID" "$PHASE" "$GPU_BDF" "$AUDIO_BDF"
@@ -24,8 +25,8 @@ log() {
 mkdir -p -m 0700 "$LOCK_DIR"
 exec 9>"$LOCK_FILE"
 if ! flock -w 60 9; then
-  log "another reset hook is still running"
-  exit 0
+  log "error: another reset hook is still running for ${GPU_BDF}; aborting to protect host"
+  exit 1
 fi
 
 device_path() {
@@ -97,12 +98,15 @@ bind_driver() {
   fi
   sleep 1
   if [ "$(current_driver "$bdf")" != "$driver" ]; then
-    log "warning: $bdf did not bind to $driver, current=$(current_driver "$bdf" || true)"
+    log "error: $bdf did not bind to $driver, current=$(current_driver "$bdf" || true)"
+    return 1
   fi
+  return 0
 }
 
 set_d3cold() {
   local bdf="$1" file
+  [ -n "$bdf" ] || return 0
   file="/sys/bus/pci/devices/$bdf/d3cold_allowed"
   [ "$DISABLE_D3COLD" = "1" ] || return 0
   [ -w "$file" ] || return 0
@@ -111,15 +115,18 @@ set_d3cold() {
 }
 
 bind_host() {
-  bind_driver "$GPU_BDF" amdgpu
+  bind_driver "$GPU_BDF" amdgpu || true
   clear_driver_override "$GPU_BDF"
-  bind_driver "${AUDIO_BDF:-}" snd_hda_intel
+  bind_driver "${AUDIO_BDF:-}" snd_hda_intel || true
   clear_driver_override "${AUDIO_BDF:-}"
 }
 
 bind_vfio() {
-  bind_driver "$GPU_BDF" vfio-pci
-  bind_driver "${AUDIO_BDF:-}" vfio-pci
+  bind_driver "$GPU_BDF" vfio-pci || return 1
+  if [ -n "${AUDIO_BDF:-}" ]; then
+    bind_driver "$AUDIO_BDF" vfio-pci || return 1
+  fi
+  return 0
 }
 
 log "start"
@@ -132,7 +139,10 @@ case "$PHASE" in
     set_d3cold "${AUDIO_BDF:-}"
     bind_host
     sleep 2
-    bind_vfio
+    if ! bind_vfio; then
+      log "error: failed to bind ${GPU_BDF} to vfio-pci in pre-start; aborting VM start"
+      exit 1
+    fi
     ;;
   post-stop)
     sleep 5

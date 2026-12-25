@@ -20,17 +20,22 @@ pub const STATE_DIR: &str = "/var/lib/pvesail";
 
 /// Host Debian architecture, matching `dpkg --print-architecture`.
 pub fn host_arch() -> String {
-    let out = command_output("dpkg", &["--print-architecture"]);
-    let arch = out.trim();
-    if arch == "amd64" || arch == "arm64" {
-        return arch.to_string();
-    }
-    match std::env::consts::ARCH {
-        "x86_64" => "amd64",
-        "aarch64" => "arm64",
-        other => other,
-    }
-    .to_string()
+    static CACHED: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    CACHED
+        .get_or_init(|| {
+            let out = command_output("dpkg", &["--print-architecture"]);
+            let arch = out.trim();
+            if arch == "amd64" || arch == "arm64" {
+                return arch.to_string();
+            }
+            match std::env::consts::ARCH {
+                "x86_64" => "amd64",
+                "aarch64" => "arm64",
+                other => other,
+            }
+            .to_string()
+        })
+        .clone()
 }
 
 /// Reject features that only have an x86_64 implementation.
@@ -303,7 +308,10 @@ pub fn patch_file_replace(path: &str, old: &str, new: &str) -> Result<bool, Stri
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
     let _ = backup_files(&base, &[path.to_string()]);
-    fs::write(path, replaced).map_err(|e| e.to_string())?;
+    let mode = fs::metadata(path)
+        .map(|m| m.permissions().mode() & 0o777)
+        .unwrap_or(0o644);
+    write_file_atomic(path, replaced.as_bytes(), mode)?;
     Ok(true)
 }
 
@@ -494,21 +502,28 @@ pub fn restore_file_snapshots(snapshots: &[FileSnapshot]) -> Result<(), String> 
     for snap in snapshots {
         let p = Path::new(&snap.path);
         if !snap.link_target.is_empty() {
-            // Symlink snapshot: verify current state is still the same link target.
+            // Symlink snapshot: restore original symlink if currently missing, matching,
+            // or replaced by a regular file (e.g. write_file_atomic over /etc/resolv.conf).
             match fs::symlink_metadata(p) {
                 Ok(md) if md.file_type().is_symlink() => {
-                    let cur = fs::read_link(p).map(|t| t.to_string_lossy().into_owned()).unwrap_or_default();
+                    let cur = fs::read_link(p)
+                        .map(|t| t.to_string_lossy().into_owned())
+                        .unwrap_or_default();
                     if cur != snap.link_target {
                         return Err(format!("符号链接已改变，拒绝恢复到未知目标：{}", snap.path));
                     }
-                    let _ = fs::remove_file(p);
+                    fs::remove_file(p).map_err(|e| e.to_string())?;
+                }
+                Ok(md) if md.is_file() => {
+                    fs::remove_file(p).map_err(|e| e.to_string())?;
                 }
                 Ok(_) => {
-                    return Err(format!("符号链接已改变，拒绝恢复到未知目标：{}", snap.path));
+                    return Err(format!("目标路径类型异常，拒绝恢复符号链接：{}", snap.path));
                 }
-                Err(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.to_string()),
             }
-            let _ = std::os::unix::fs::symlink(&snap.link_target, p);
+            std::os::unix::fs::symlink(&snap.link_target, p).map_err(|e| e.to_string())?;
             continue;
         }
         if !snap.exists {
@@ -626,10 +641,23 @@ pub fn http_fetch(
         SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
     ));
     fs::create_dir_all(&tmpdir).map_err(|e| e.to_string())?;
+    let _ = fs::set_permissions(&tmpdir, fs::Permissions::from_mode(0o700));
     let hdr_path = tmpdir.join("headers");
     let body_path = tmpdir.join("body");
+    let effective_timeout = if timeout_s == 0 { 120 } else { timeout_s };
     let mut cmd = Command::new("curl");
-    cmd.args(["-sS", "-L", "--connect-timeout", "8", "--max-time", &timeout_s.to_string()]);
+    cmd.args([
+        "-sS",
+        "-L",
+        "--proto",
+        "=http,https",
+        "--proto-redir",
+        "=http,https",
+        "--connect-timeout",
+        "8",
+        "--max-time",
+        &effective_timeout.to_string(),
+    ]);
     if let Some(m) = max_bytes {
         cmd.args(["--max-filesize", &m.to_string()]);
     }
@@ -638,7 +666,7 @@ pub fn http_fetch(
     }
     cmd.args(["-D", &hdr_path.to_string_lossy(), "-o", &body_path.to_string_lossy()]);
     cmd.arg("-w").arg("%{http_code}");
-    cmd.arg(url);
+    cmd.arg("--").arg(url);
     cmd.stdin(Stdio::null());
     let out = cmd.output().map_err(|e| e.to_string())?;
     let status_text = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -674,7 +702,9 @@ pub fn run_capture_stdout(name: &str, args: &[&str], timeout_ms: u64) -> Result<
 }
 
 /// Decompress gzip data via the system `gzip` utility (avoids extra crates).
+/// Writes compressed input on a background thread while draining stdout to prevent pipe deadlock.
 pub fn gunzip(data: &[u8], max_size: usize) -> Result<Vec<u8>, String> {
+    use std::io::Read;
     use std::process::Stdio;
     let mut child = Command::new("gzip")
         .args(["-dc"])
@@ -683,14 +713,13 @@ pub fn gunzip(data: &[u8], max_size: usize) -> Result<Vec<u8>, String> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| e.to_string())?;
-    {
-        let mut stdin = child.stdin.take().ok_or("no stdin")?;
-        stdin.write_all(data).map_err(|e| e.to_string())?;
-    }
+    let mut stdin = child.stdin.take().ok_or("no stdin")?;
+    let input = data.to_vec();
+    let writer = std::thread::spawn(move || stdin.write_all(&input));
     let mut stdout = child.stdout.take().ok_or("no stdout")?;
-    use std::io::Read;
     let mut out = Vec::new();
     let mut buf = [0u8; 8192];
+    let mut too_large = false;
     loop {
         let n = stdout.read(&mut buf).map_err(|e| e.to_string())?;
         if n == 0 {
@@ -699,10 +728,16 @@ pub fn gunzip(data: &[u8], max_size: usize) -> Result<Vec<u8>, String> {
         out.extend_from_slice(&buf[..n]);
         if out.len() > max_size {
             let _ = child.kill();
-            return Err("too large".to_string());
+            too_large = true;
+            break;
         }
     }
+    drop(stdout);
+    let _ = writer.join();
     let status = child.wait().map_err(|e| e.to_string())?;
+    if too_large {
+        return Err("too large".to_string());
+    }
     if !status.success() {
         return Err("gzip failed".to_string());
     }

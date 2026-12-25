@@ -82,16 +82,16 @@ pub fn probe_lxc(base: &str, template: &str, timeout_s: u64) -> Result<String, S
             .iter()
             .find(|n| template_matches_arch(n, &arch))
             .cloned()
-            .or_else(|| names.first().cloned())
     } else {
         names.iter().find(|n| *n == template).cloned()
     };
     let chosen = match chosen {
         Some(n) => n,
         None => {
-            return Err(
-                "模板索引中未找到匹配的 system 文件，请核对完整文件名及镜像同步情况".to_string(),
-            )
+            return Err(format!(
+                "模板索引中未找到匹配当前架构 {} 的 system 文件，请核对完整文件名及镜像同步情况",
+                arch
+            ))
         }
     };
 
@@ -223,9 +223,9 @@ pub fn lxc_mirror_text(existing: &str) -> Result<String, String> {
     Ok(new_text)
 }
 
-pub fn refresh_lxc_templates() -> Result<(), String> {
-    run_live("perl", &["-c", APLINFO_PATH], &[])
-        .map_err(|e| format!("APLInfo.pm 语法检查失败：{}", e))?;
+pub fn refresh_lxc_templates_at(path: &str) -> Result<(), String> {
+    run_live("perl", &["-c", path], &[])
+        .map_err(|e| format!("{} 语法检查失败：{}", path, e))?;
     match run_live("timeout", &["--kill-after=10s", "90s", "pveam", "update"], &[]) {
         Ok(()) => Ok(()),
         Err(e) => {
@@ -239,6 +239,11 @@ pub fn refresh_lxc_templates() -> Result<(), String> {
             }
         }
     }
+}
+
+#[allow(dead_code)]
+pub fn refresh_lxc_templates() -> Result<(), String> {
+    refresh_lxc_templates_at(APLINFO_PATH)
 }
 
 pub fn configure_lxc_mirror_at(path: &str, backup_root: &str) -> Result<String, String> {
@@ -255,7 +260,7 @@ pub fn configure_lxc_mirror_at(path: &str, backup_root: &str) -> Result<String, 
 
     let mut result: Result<(), String> = write_file_atomic(path, new_text.as_bytes(), 0o644);
     if result.is_ok() {
-        result = refresh_lxc_templates();
+        result = refresh_lxc_templates_at(path);
     }
     if result.is_ok() {
         // verify the written content matches

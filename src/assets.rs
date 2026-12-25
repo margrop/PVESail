@@ -10,6 +10,7 @@ pub const ASSETS_DIR: &str = "/var/lib/pvesail/assets";
 pub const OVERVIEW_BASELINE_SCRIPT: &str = include_str!("templates/overview_baseline_cache.sh");
 pub const DISK_SMART_CACHE_SCRIPT: &str = include_str!("templates/disk_smart_cache.sh");
 pub const AMD_GPU_RESET_HOOK_TEMPLATE: &str = include_str!("templates/amd_gpu_reset_hook.sh");
+pub const NODES_OVERVIEW_PATCH: &str = include_str!("templates/nodes_overview_patch.txt");
 
 /// (file name, Chinese description) — embedded assets exported by menu 4 -> 8.
 pub const ASSET_LIST: &[(&str, &str)] = &[
