@@ -99,7 +99,7 @@ pub fn apply_ntp_file(
     }
     if let Err(e) = result {
         let restore = crate::util::restore_file_snapshots(&snapshots);
-        if let Err(re) = restore {
+        if let Err(_re) = restore {
             return Err(format!(
                 "{}；回滚未完整成功，请勿重启，备份：{}",
                 e, backup
@@ -136,10 +136,15 @@ impl App {
                 content,
                 "\n替换 chrony 主配置的 server/pool/peer；保留其他策略及 include/confdir/DHCP 补充源。".to_string(),
             )
-        } else {
+        } else if svc == "systemd-timesyncd" {
             let path = "/etc/systemd/timesyncd.conf";
             let content = format!("[Time]\nNTP={}\nFallbackNTP=pool.ntp.org\n", servers);
             (path.to_string(), content, String::new())
+        } else {
+            return Err(format!(
+                "当前时间服务为 {}，PVESail 仅自动修改 chrony 或 systemd-timesyncd，请手动编辑其配置文件",
+                svc
+            ));
         };
 
         let before = capture_file_snapshots(&[config_path.clone()])?;

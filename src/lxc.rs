@@ -24,6 +24,7 @@ pub fn template_matches_arch(name: &str, arch: &str) -> bool {
     name.starts_with("debian-13-standard_") && name.contains(&format!("_{}.tar.", arch))
 }
 
+#[allow(dead_code)]
 pub fn lxc_http_error(err: &str) -> String {
     let lower = err.to_lowercase();
     if lower.contains("no such host") || lower.contains("dns") {

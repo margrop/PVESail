@@ -312,7 +312,7 @@
                     return "<span style=\"display:inline-block;text-align:right;line-height:16px;margin:4px 0 0 0;\">" + rows.join("<br>") + "</span>";
                 };
                 let parts = [];
-                let cpu = value.match(/^(?:Tctl|Tdie|Package id \d+):\s*\+?([0-9.]+).*$/m);
+                let cpu = value.match(/^(?:Tctl|Tdie|Package id \d+|cpu_thermal|soc_thermal):\s*\+?([0-9.]+).*$/mi);
                 let cores = [...value.matchAll(/^Core\s+(\d+):\s*\+?([0-9.]+).*$/gm)];
                 let gpu = value.match(/^edge:\s*\+?([0-9.]+).*$/m);
                 let board = value.match(/^acpitz-acpi-\d+[\s\S]*?^temp\d+:\s*\+?([0-9.]+).*$/m) || value.match(/^temp1:\s*\+?([0-9.]+).*$/m);
@@ -634,13 +634,13 @@
                             statusText("状态: 未知", "#8b949e", "未取得有效的健康状态"),
                     ];
                     let line2 = [];
-                    if (capacity) line2.push("容量: " + clean(capacity[1]));
+                    if (capacity) line2.push("容量: " + escapeHtml(clean(capacity[1])));
                     if (spare !== null) line2.push("备用空间: " + spare + "%");
                     if (remainingLife !== null) line2.push("寿命: " + remainingLife + "%");
-                    if (temp) line2.push("温度: " + temp[1] + "°C");
+                    if (temp) line2.push("温度: " + escapeHtml(temp[1]) + "°C");
                     let line3 = [];
-                    if (read) line3.push("已读: " + clean(read[1]));
-                    if (written) line3.push("已写: " + clean(written[1]));
+                    if (read) line3.push("已读: " + escapeHtml(clean(read[1])));
+                    if (written) line3.push("已写: " + escapeHtml(clean(written[1])));
                     let line4 = [];
                     let ioParts = [];
                     if (io) {

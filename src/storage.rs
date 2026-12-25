@@ -53,8 +53,7 @@ pub fn storage_menu(a: &mut App) -> Result<(), String> {
     }
 }
 
-pub fn local_lvm_info() -> (String, String) {
-    let text = fs::read_to_string("/etc/pve/storage.cfg").unwrap_or_default();
+pub fn parse_local_lvm_info(text: &str) -> (String, String) {
     let mut in_block = false;
     let mut vg = String::new();
     let mut thinpool = String::new();
@@ -65,7 +64,7 @@ pub fn local_lvm_info() -> (String, String) {
             continue;
         }
         if in_block {
-            if trimmed.starts_with("vg ") {
+            if trimmed.starts_with("vgname ") || trimmed.starts_with("vg ") {
                 vg = trimmed.split_whitespace().nth(1).unwrap_or("").to_string();
             } else if trimmed.starts_with("thinpool ") {
                 thinpool = trimmed.split_whitespace().nth(1).unwrap_or("").to_string();
@@ -75,6 +74,11 @@ pub fn local_lvm_info() -> (String, String) {
         }
     }
     (vg, thinpool)
+}
+
+pub fn local_lvm_info() -> (String, String) {
+    let text = fs::read_to_string("/etc/pve/storage.cfg").unwrap_or_default();
+    parse_local_lvm_info(&text)
 }
 
 pub fn storage_pve_status() -> String {
@@ -139,7 +143,7 @@ pub fn install_sharing_package(a: &mut App, pkg: &str, svc: &str) -> Result<(), 
     Ok(())
 }
 
-fn localStoragePathInternal() -> String {
+fn local_storage_path_internal() -> String {
     let text = fs::read_to_string("/etc/pve/storage.cfg").unwrap_or_default();
     let mut in_block = false;
     for line in text.split('\n') {
@@ -176,17 +180,53 @@ pub fn lvm_vg_name(lv: &str) -> String {
     command_output("lvs", &["-o", "vg_name", "--noheadings", lv]).trim().to_string()
 }
 
-pub fn thin_pool_children(vg: &str, thinpool: &str) -> Result<Vec<String>, String> {
-    let target = format!("{}/{}", vg, thinpool);
-    let out = command_output("lvs", &["-o", "lv_name,pool_lv", "--noheadings", "--separator", ",", vg]);
+pub fn parse_thin_pool_children(out: &str, vg: &str, thinpool: &str) -> Vec<String> {
+    let qualified = format!("{}/{}", vg, thinpool);
     let mut children = Vec::new();
     for line in out.split('\n') {
         let parts: Vec<&str> = line.trim().split(',').collect();
-        if parts.len() >= 2 && parts[1].trim() == target {
-            children.push(parts[0].trim().to_string());
+        if parts.len() >= 2 {
+            let lv = parts[0].trim();
+            let pool = parts[1].trim();
+            if !lv.is_empty() && (pool == thinpool || pool == qualified) {
+                children.push(lv.to_string());
+            }
         }
     }
-    Ok(children)
+    children
+}
+
+pub fn thin_pool_children(vg: &str, thinpool: &str) -> Result<Vec<String>, String> {
+    let out = command_output("lvs", &["-o", "lv_name,pool_lv", "--noheadings", "--separator", ",", vg]);
+    Ok(parse_thin_pool_children(&out, vg, thinpool))
+}
+
+pub fn parse_standalone_cluster_status(json_text: &str) -> Result<(), String> {
+    let v: serde_json::Value =
+        serde_json::from_str(json_text).map_err(|_| "无法解析集群状态：JSON 无效".to_string())?;
+    if let Some(arr) = v.as_array() {
+        let has_cluster = arr
+            .iter()
+            .any(|item| item.get("type").and_then(|t| t.as_str()) == Some("cluster"));
+        if has_cluster {
+            return Err("检测到集群配置，集群禁止合并 local-lvm".to_string());
+        }
+        let node_count = arr
+            .iter()
+            .filter(|item| item.get("type").and_then(|t| t.as_str()) == Some("node"))
+            .count();
+        if node_count == 1 {
+            return Ok(());
+        }
+        return Err("未确认唯一独立节点，拒绝合并 local-lvm".to_string());
+    }
+    if let Some(nodes) = v.get("nodes").and_then(|n| n.as_array()) {
+        if nodes.len() == 1 {
+            return Ok(());
+        }
+        return Err("未确认唯一独立节点，拒绝合并 local-lvm".to_string());
+    }
+    Err("无法解析集群状态：缺少节点列表".to_string())
 }
 
 pub fn require_standalone_storage() -> Result<(), String> {
@@ -202,16 +242,7 @@ pub fn require_standalone_storage() -> Result<(), String> {
         if out.trim().is_empty() {
             return Err("无法核实集群状态，拒绝合并：无法读取集群状态".to_string());
         }
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&out) {
-            if let Some(nodes) = v.get("nodes").and_then(|n| n.as_array()) {
-                if nodes.len() == 1 {
-                    return Ok(());
-                }
-                return Err("未确认唯一独立节点，拒绝合并 local-lvm".to_string());
-            }
-            return Err("无法解析集群状态：缺少 nodes".to_string());
-        }
-        return Err("无法解析集群状态：JSON 无效".to_string());
+        return parse_standalone_cluster_status(&out);
     }
     Err("无法确认独立节点：存在集群配置或无法读取；集群禁止合并 local-lvm".to_string())
 }
@@ -258,16 +289,20 @@ pub fn remove_local_lvm(a: &mut App) -> Result<(), String> {
     if vg.is_empty() || thinpool.is_empty() {
         return Err("没有检测到 storage ID 为 local-lvm 的 LVM-thin 配置，无法执行合并".to_string());
     }
-    let local_path = localStoragePathInternal();
+    let local_path = local_storage_path_internal();
     let (source, fstype, mount_target) = local_mount_info(&local_path);
-    let lv_path = lvm_lv_path("local");
-    let local_vg = lvm_vg_name("local");
-    let lv_path = if lv_path.is_empty() { "未知".to_string() } else { lv_path };
-    let local_vg = if local_vg.is_empty() { "未知".to_string() } else { local_vg };
     if source.is_empty() || !source.starts_with("/dev/") {
         return Err(format!(
             "local 路径 {} 挂载源为 {}，不是可识别的 LVM LV，无法自动合并",
             local_path, source
+        ));
+    }
+    let lv_path = lvm_lv_path(&source);
+    let local_vg = lvm_vg_name(&source);
+    if lv_path.is_empty() || local_vg.is_empty() {
+        return Err(format!(
+            "挂载源 {} 不是可识别的 LVM 逻辑卷，无法自动合并",
+            source
         ));
     }
     if local_vg != vg {
@@ -290,11 +325,11 @@ pub fn remove_local_lvm(a: &mut App) -> Result<(), String> {
         local_path, mount_target, fstype, lv_path, thin_target
     );
     println!("\n===== 即将合并的存储信息 =====\n{}\n", info);
-    let msg = format!(
-        "将删除 storage ID local-lvm，删除实际 LV：{}，并执行 lvextend -r 扩容 {}。按 Enter 继续，输入 n 取消。",
+    println!(
+        "警告：将不可逆删除 storage ID local-lvm 与实际 LV {}，并执行 lvextend -r 扩容 {}。",
         thin_target, lv_path
     );
-    if !a.confirm_default_yes(&msg) {
+    if a.prompt("确认继续请输入 MERGE（其他任意输入取消）") != "MERGE" {
         return Err(ERR_CANCELLED.to_string());
     }
     let backup = match backup_files("local-lvm", &["/etc/pve/storage.cfg".to_string()]) {

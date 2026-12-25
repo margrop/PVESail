@@ -1,9 +1,16 @@
 #!/bin/sh
 set -eu
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
 cache="/var/lib/pvesail/overview-baseline-cache"
-tmp="${cache}.tmp"
-old="${cache}.old"
 mkdir -p "$(dirname "$cache")"
+mkdir -p -m 0700 /run/pvesail
+lock="/run/pvesail/overview-baseline-cache.lock"
+exec 9>"$lock"
+flock -n 9 || exit 0
+tmp="$(mktemp "${cache}.tmp.XXXXXX")"
+old="$(mktemp "${cache}.old.XXXXXX")"
+trap 'rm -f "$old" "$tmp"' EXIT
 [ -r "$cache" ] && cp "$cache" "$old" || : > "$old"
 
 old_num() {

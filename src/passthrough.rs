@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::time::Duration;
 
 use regex::Regex;
 
@@ -19,7 +18,7 @@ use crate::state::{
 use crate::util::{
     backup_files, capture_file_snapshots, command_output, file_sha256, http_fetch,
     now_rfc3339, now_stamp_with_nanos, read_trim, restore_file_snapshots, run_combined,
-    run_combined_env, run_live, run_quiet, sha256_hex, write_file_atomic, write_state_event,
+    run_combined_env, run_live, sha256_hex, write_file_atomic, write_state_event,
 };
 
 const GRUB: &str = "/etc/default/grub";
@@ -552,9 +551,30 @@ fn text_disables_i915(text: &str) -> bool {
     false
 }
 
+pub fn hostpci_line_references_bdf(line: &str, bdf: &str) -> bool {
+    let target = normalize_bdf(bdf).unwrap_or_else(|_| bdf.trim().to_lowercase());
+    let short_target = target.strip_prefix("0000:").unwrap_or(&target);
+    let lower = line.to_lowercase();
+    if lower.contains(&target) {
+        return true;
+    }
+    if let Some((_, rhs)) = lower.split_once(':') {
+        let first_val = rhs.trim().split(',').next().unwrap_or("").trim();
+        if let Ok(norm) = normalize_bdf(first_val) {
+            if norm == target {
+                return true;
+            }
+        }
+        if first_val == short_target || first_val == target {
+            return true;
+        }
+    }
+    false
+}
+
 fn text_references_host_pci(text: &str, bdf: &str, device_id: &str) -> bool {
     let lower = text.to_lowercase();
-    lower.contains(&bdf.to_lowercase())
+    hostpci_line_references_bdf(text, bdf)
         || (!device_id.is_empty() && lower.contains(&format!("8086:{}", device_id.to_lowercase())))
 }
 
@@ -599,7 +619,7 @@ fn i915_sriov_whole_gpu_conflicts(pf: &str, device_id: &str) -> Vec<String> {
                 continue;
             }
             let text = fs::read_to_string(e.path()).unwrap_or_default();
-            let vmid = name.trim_end_matches(".conf");
+            let _vmid = name.trim_end_matches(".conf");
             for line in active_host_pci_lines(&text) {
                 if text_references_host_pci(&line, pf, device_id) {
                     conflicts.push(format!("{} 仍以 hostpci 直通 PF {}", e.path().to_string_lossy(), pf));
@@ -726,7 +746,18 @@ fn prepare_i915_sriov(a: &mut App, pf: &IntelPf, target_kernel: &str, vf_count: 
     if !Path::new(&headers_path).exists() {
         return Err(format!("安装后仍缺少目标内核 headers：{}；未写启动参数", headers_path));
     }
-    let deb_path = format!("/tmp/i915-sriov-dkms-{}-{}.deb", std::process::id(), release);
+    let tmp_dir = Path::new("/var/lib/pvesail/tmp");
+    fs::create_dir_all(tmp_dir).map_err(|e| format!("创建临时目录失败：{}", e))?;
+    let _ = fs::set_permissions(tmp_dir, fs::Permissions::from_mode(0o700));
+    let deb_path = tmp_dir
+        .join(format!(
+            "i915-sriov-dkms-{}-{}-{}.deb",
+            std::process::id(),
+            now_stamp_with_nanos(),
+            release
+        ))
+        .to_string_lossy()
+        .into_owned();
     let file_name = format!("i915-sriov-dkms_{}_amd64.deb", release);
     println!("正在从官方 release 下载 {}...", file_name);
     let url = format!(
@@ -798,6 +829,7 @@ fn select_intel_gpu_bdf() -> Result<String, String> {
     Err("未检测到 Intel 核显（vendor=8086）".to_string())
 }
 
+#[allow(dead_code)]
 fn select_amd_gpu_bdf() -> Result<String, String> {
     for (bdf, _line) in lspci_gpu_bdfs() {
         if let Ok((vendor, _)) = pci_vendor_and_class(&bdf) {
@@ -1112,6 +1144,7 @@ pub fn enable_iommu(a: &mut App) -> Result<(), String> {
 // ---- Intel whole-GPU VFIO ----
 
 #[derive(Clone, Debug)]
+#[allow(dead_code)]
 struct WholeGpuCandidate {
     bdf: String,
     device_id: String,
@@ -2245,12 +2278,19 @@ fn format_vm_change_summary(
 
 fn rollback_vm_changes(
     vmid: &str,
-    digest: &str,
     before: &HashMap<String, String>,
     after: &HashMap<String, String>,
 ) -> Result<(), String> {
     vm_is_stopped(vmid).map_err(|e| format!("拒绝回滚：{}", e))?;
     let cfg = read_pve_vm_config(vmid)?;
+    let latest_digest = cfg
+        .get("digest")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    if latest_digest.is_empty() {
+        return Err(format!("VM {} 缺少最新 digest，无法安全回滚", vmid));
+    }
     let current = config_string_map(&cfg);
     for key in after.keys() {
         let expected_after = after.get(key).cloned().unwrap_or_default();
@@ -2266,7 +2306,14 @@ fn rollback_vm_changes(
     for key in after.keys() {
         restore.insert(key.clone(), before.get(key).cloned().unwrap_or_default());
     }
-    run_qm_set(vmid, digest, &restore)
+    run_qm_set(vmid, &latest_digest, &restore)
+}
+
+fn format_rollback_note(res: Result<(), String>) -> String {
+    match res {
+        Ok(()) => "已自动回滚 VM 配置".to_string(),
+        Err(re) => format!("自动回滚失败（{}），请根据备份手动核对", re),
+    }
 }
 
 fn apply_vm_config_transaction(
@@ -2294,14 +2341,14 @@ fn apply_vm_config_transaction(
     }
     let verify = run_combined("qm", &["showcmd", vmid, "--pretty"]);
     if let Err(e) = verify {
-        let _ = rollback_vm_changes(vmid, &digest, &backup_props, changes);
-        return Err(format!("qm showcmd 验证失败：{}", e.trim()));
+        let rb = format_rollback_note(rollback_vm_changes(vmid, &backup_props, changes));
+        return Err(format!("qm showcmd 验证失败：{}（{}；备份：{}）", e.trim(), rb, backup_dir));
     }
     let cfg_after = match read_pve_vm_config(vmid) {
         Ok(v) => v,
         Err(e) => {
-            let _ = rollback_vm_changes(vmid, &digest, &backup_props, changes);
-            return Err(format!("{}；写入未确认，不自动覆盖当前配置，请核对备份", e));
+            let rb = format_rollback_note(rollback_vm_changes(vmid, &backup_props, changes));
+            return Err(format!("{}；{}（备份：{}）", e, rb, backup_dir));
         }
     };
     let after = config_string_map(&cfg_after);
@@ -2311,12 +2358,12 @@ fn apply_vm_config_transaction(
         let want = &changes[k];
         let got = after.get(k).cloned().unwrap_or_default();
         if want.is_empty() && !got.is_empty() {
-            let _ = rollback_vm_changes(vmid, &digest, &backup_props, changes);
-            return Err(format!("VM {} 属性 {} 删除后仍存在", vmid, k));
+            let rb = format_rollback_note(rollback_vm_changes(vmid, &backup_props, changes));
+            return Err(format!("VM {} 属性 {} 删除后仍存在（{}；备份：{}）", vmid, k, rb, backup_dir));
         }
         if !want.is_empty() && got != *want {
-            let _ = rollback_vm_changes(vmid, &digest, &backup_props, changes);
-            return Err(format!("VM {} 属性 {} 写入值不匹配", vmid, k));
+            let rb = format_rollback_note(rollback_vm_changes(vmid, &backup_props, changes));
+            return Err(format!("VM {} 属性 {} 写入值不匹配（{}；备份：{}）", vmid, k, rb, backup_dir));
         }
     }
     Ok(backup_dir)
@@ -2366,8 +2413,8 @@ fn apply_vm_changes(
     });
     state.updated_at = now_rfc3339();
     if let Err(e) = save_passthrough_state(PASSTHROUGH_STATE_PATH, &mut state) {
-        let _ = rollback_vm_changes(vmid, &digest, &before_map, &after_map);
-        return Err(format!("保存直通状态失败，已尝试回滚 VM 配置：{}", e));
+        let rb = format_rollback_note(rollback_vm_changes(vmid, &before_map, &after_map));
+        return Err(format!("保存直通状态失败（{}；备份：{}）：{}", rb, backup, e));
     }
     write_state_event(
         "passthrough-vm-transaction",
@@ -2485,7 +2532,7 @@ fn bdf_assigned_elsewhere(vmid: &str, bdf: &str) -> Result<Vec<String>, String> 
                     other
                 ));
             }
-            if line.to_lowercase().contains(&bdf.to_lowercase()) {
+            if hostpci_line_references_bdf(&line, bdf) {
                 out.push(other.to_string());
             }
         }
@@ -3058,6 +3105,9 @@ pub fn amd_gpu_reset_hook_script(vmid: &str, gpu_bdf: &str, audio_bdf: &str, dis
 }
 
 fn validate_generated_hook_script(script: &str) -> Result<(), String> {
+    if script.contains("%%") {
+        return Err("生成的 hookscript 包含未转义的 %% 占位符".to_string());
+    }
     let path = std::env::temp_dir().join(format!(
         "pvesail-amd-hook-{}-{}.sh",
         std::process::id(),
@@ -3072,8 +3122,12 @@ fn validate_generated_hook_script(script: &str) -> Result<(), String> {
     }
     let dry = run_combined_env("bash", &[&p, "100", "pre-start"], &[("PVESAIL_DRY_RUN", "1")]);
     let _ = fs::remove_file(&p);
-    if let Err(e) = dry {
-        return Err(format!("生成的 hookscript dry-run 失败：{}", e.trim()));
+    let out = match dry {
+        Ok(o) => o,
+        Err(e) => return Err(format!("生成的 hookscript dry-run 失败：{}", e.trim())),
+    };
+    if out.contains("%s") || !out.contains("phase=pre-start") {
+        return Err(format!("生成的 hookscript dry-run 输出异常：{}", out.trim()));
     }
     Ok(())
 }
@@ -3169,7 +3223,7 @@ fn vm_hostpci_references_bdf(vmid: &str, bdf: &str) -> Result<bool, String> {
     let conf = format!("/etc/pve/qemu-server/{}.conf", vmid);
     let text = fs::read_to_string(&conf).map_err(|_| format!("VM 配置不存在：{}", vmid))?;
     for line in active_host_pci_lines(&text) {
-        if line.to_lowercase().contains(&bdf.to_lowercase()) {
+        if hostpci_line_references_bdf(&line, bdf) {
             return Ok(true);
         }
         let dev = read_trim(&format!("/sys/bus/pci/devices/{}/device", bdf))

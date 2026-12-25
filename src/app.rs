@@ -9,6 +9,7 @@ pub const ERR_UNINSTALLED: &str = "工具已卸载";
 
 #[derive(Default)]
 pub struct App {
+    #[allow(dead_code)]
     pub plain: bool,
     pub no_color: bool,
     /// Set during expert one-key mode to skip subsequent confirmations.
@@ -83,6 +84,7 @@ impl App {
         s == "y" || s == "yes"
     }
 
+    #[allow(dead_code)]
     pub fn confirm_default_yes(&self, msg: &str) -> bool {
         if self.auto_confirm || getenv("PVESAIL_SKIP_CONFIRM") == "1" {
             return true;
@@ -115,10 +117,6 @@ impl App {
     pub fn run(&mut self) -> Result<(), String> {
         require_root()?;
         require_pve9()?;
-        let files = crate::apt::repo_files();
-        if let Err(e) = crate::apt::repair_malformed_deb822_sources(&files) {
-            return Err(format!("修复 Deb822 软件源失败：{}", e));
-        }
         crate::util::init_state()?;
         loop {
             self.header(

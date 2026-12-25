@@ -170,7 +170,7 @@ fn main() {
             }
             "-h" | "--help" => {
                 println!("PVESail {} · 轻舟", VERSION);
-                println!("用法：pvesail [选项]，无参数进入管理菜单（可能修改 APT 源）");
+                println!("用法：pvesail [选项]，无参数进入交互管理菜单");
                 println!("  -v, --version       版本信息");
                 println!("  --diagnose-cpu      查看 CPU 状态");
                 println!("  --diagnose-overview 检查概要增强");
@@ -232,6 +232,13 @@ mod tests {
         assert!(kernel::valid_kernel_package_name("proxmox-headers-6.8.12-4-pve"));
         assert!(!kernel::valid_kernel_package_name("pve-kernel-6.8 evil"));
         assert!(!kernel::valid_kernel_package_name("linux-image-generic"));
+        assert!(kernel::valid_iface_name("vmbr0"));
+        assert!(kernel::valid_iface_name("enp1s0.100"));
+        assert!(!kernel::valid_iface_name("all"));
+        assert!(!kernel::valid_iface_name("default"));
+        assert!(!kernel::valid_iface_name("../etc"));
+        assert!(kernel::valid_kernel_pin_version("6.14.8-2-pve"));
+        assert!(!kernel::valid_kernel_pin_version("--force"));
     }
 
     #[test]
@@ -329,6 +336,126 @@ mod tests {
         assert!(lxc::valid_template_name("debian-13-standard_13.1-1_amd64.tar.zst"));
         assert!(!lxc::valid_template_name("../evil.tar.zst"));
         assert!(!lxc::valid_template_name("evil.sh"));
+    }
+
+    #[test]
+    fn amd_gpu_reset_hook_script_has_valid_printf_and_dry_run() {
+        let script = passthrough::amd_gpu_reset_hook_script(
+            "105",
+            "0000:03:00.0",
+            "0000:03:00.1",
+            true,
+        );
+        assert!(!script.contains("%%"));
+        assert!(script.contains("printf '/sys/bus/pci/devices/%s'"));
+        assert!(script.contains("VMID='105'"));
+        assert!(script.contains("GPU_BDF='0000:03:00.0'"));
+    }
+
+    #[test]
+    fn storage_parsers_handle_real_pve_outputs() {
+        let storage_cfg = "dir: local\n\tpath /var/lib/vz\n\tcontent iso,vztmpl,backup\n\nlvmthin: local-lvm\n\tthinpool data\n\tvgname pve\n\tcontent rootdir,images\n";
+        assert_eq!(
+            storage::parse_local_lvm_info(storage_cfg),
+            ("pve".to_string(), "data".to_string())
+        );
+
+        let lvs_out = "  root,\n  swap,\n  data,\n  vm-100-disk-0,data\n  vm-101-disk-0,pve/data\n";
+        assert_eq!(
+            storage::parse_thin_pool_children(lvs_out, "pve", "data"),
+            vec!["vm-100-disk-0".to_string(), "vm-101-disk-0".to_string()]
+        );
+
+        let standalone = r#"[{"id":"node/pve","name":"pve","type":"node","local":1}]"#;
+        assert!(storage::parse_standalone_cluster_status(standalone).is_ok());
+
+        let clustered = r#"[{"type":"cluster","name":"homelab"},{"type":"node","name":"pve1"},{"type":"node","name":"pve2"}]"#;
+        assert!(storage::parse_standalone_cluster_status(clustered).is_err());
+    }
+
+    #[test]
+    fn run_with_timeout_handles_large_output_without_deadlock() {
+        // Generate > 128 KiB of stdout to exceed typical 64 KiB OS pipe buffers.
+        let (ok, out) = util::run_with_timeout(
+            "sh",
+            &["-c", "dd if=/dev/zero bs=1024 count=160 2>/dev/null | tr '\\0' 'A'"],
+            5000,
+        )
+        .unwrap();
+        assert!(ok);
+        assert_eq!(out.len(), 160 * 1024);
+    }
+
+    #[test]
+    fn nut_target_accepts_fqdn_and_ipv6() {
+        assert_eq!(
+            nut::nut_target("ups@nas.local:3493").unwrap(),
+            "ups@nas.local:3493"
+        );
+        assert_eq!(
+            nut::nut_target("apc@nut.example.com").unwrap(),
+            "apc@nut.example.com:3493"
+        );
+        assert_eq!(
+            nut::nut_target("ups@[::1]:3493").unwrap(),
+            "ups@[::1]:3493"
+        );
+        assert!(nut::nut_target("ups@bad..host").is_err());
+    }
+
+    #[test]
+    fn hostpci_bdf_matching_handles_short_and_full_forms() {
+        assert!(passthrough::hostpci_line_references_bdf(
+            "hostpci0: 00:02.0,pcie=1",
+            "0000:00:02.0"
+        ));
+        assert!(passthrough::hostpci_line_references_bdf(
+            "hostpci0: 0000:00:02.0,pcie=1",
+            "00:02.0"
+        ));
+        assert!(!passthrough::hostpci_line_references_bdf(
+            "hostpci0: 00:02.1,pcie=1",
+            "0000:00:02.0"
+        ));
+    }
+
+    #[test]
+    fn apt_problem_check_preserves_valid_third_party_repos() {
+        let docker = apt::AptSourceEntry {
+            path: "/etc/apt/sources.list.d/docker.sources".to_string(),
+            line: 1,
+            uri: "https://download.docker.com/linux/debian".to_string(),
+            suite: "bookworm".to_string(),
+        };
+        assert!(apt::apt_source_problem_reason(&docker, "trixie").is_empty());
+
+        let old_debian = apt::AptSourceEntry {
+            path: "/etc/apt/sources.list".to_string(),
+            line: 1,
+            uri: "https://deb.debian.org/debian".to_string(),
+            suite: "bookworm".to_string(),
+        };
+        assert!(!apt::apt_source_problem_reason(&old_debian, "trixie").is_empty());
+
+        let bad_uri = apt::AptSourceEntry {
+            path: "/etc/apt/sources.list".to_string(),
+            line: 1,
+            uri: "ftp://example.com/debian".to_string(),
+            suite: "trixie".to_string(),
+        };
+        assert!(!apt::apt_source_problem_reason(&bad_uri, "trixie").is_empty());
+    }
+
+    #[test]
+    fn debian_ustc_sources_list_is_valid_and_keeps_gpg() {
+        let text = apt::debian_ustc_sources_list("trixie").unwrap();
+        assert!(!text.contains("[trusted=yes]"));
+        assert!(text.contains("non-free-firmware"));
+        for line in text.lines() {
+            assert!(line.starts_with("deb ") || line.starts_with("deb-src "));
+            assert!(!line.ends_with(']'));
+        }
+        assert!(apt::debian_ustc_sources_list("bookworm").is_err());
     }
 
     #[test]
