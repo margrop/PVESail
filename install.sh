@@ -2,7 +2,7 @@
 # PVESail · 轻舟 — install a trusted local Linux amd64/arm64 build.
 set -euo pipefail
 
-version='v0.2.0'
+version='v0.2.1'
 dest=/usr/local/bin/pvesail
 die() { printf 'PVESail: %s\n' "$*" >&2; exit 1; }
 

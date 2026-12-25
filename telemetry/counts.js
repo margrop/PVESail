@@ -8,7 +8,7 @@ const keys = ['install','update','failure'];
 
 export function valid(body) {
   return !!body && Object.keys(body).length === 2 &&
-    body.version === 'v0.2.0' && keys.includes(body.event);
+    body.version === 'v0.2.1' && keys.includes(body.event);
 }
 
 export function summarize(records, now = Date.now()) {
@@ -18,7 +18,7 @@ export function summarize(records, now = Date.now()) {
   });
   const totals = Object.fromEntries(keys.map(key =>
     [key, days.reduce((sum, row) => sum + row[key], 0)]));
-  return {version:'v0.2.0', timezone:'UTC', days, totals};
+  return {version:'v0.2.1', timezone:'UTC', days, totals};
 }
 
 async function read() {
