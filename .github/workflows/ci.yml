@@ -28,4 +28,6 @@ jobs:
           sh -n src/templates/disk_smart_cache.sh
           sh -n src/templates/overview_baseline_cache.sh
       - name: Telemetry unit tests
-        run: node --test telemetry/counts.test.js
+        run: |
+          npm ci --prefix telemetry
+          node --test telemetry/counts.test.js
