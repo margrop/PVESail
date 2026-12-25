@@ -33,10 +33,11 @@ jobs:
           [[ $TAG == "v$cargo_version" ]] || { echo "::error::标签 $TAG 与 Cargo.toml 版本 $cargo_version 不一致"; exit 1; }
           [[ $lock_version == "$cargo_version" ]] || { echo "::error::Cargo.lock 版本 $lock_version 与 Cargo.toml 版本 $cargo_version 不一致"; exit 1; }
           grep -qx "version='$TAG'" install.sh || { echo "::error::install.sh 版本与 $TAG 不一致"; exit 1; }
+          grep -q "version:'$TAG'" telemetry/counts.js || { echo "::error::telemetry/counts.js 版本与 $TAG 不一致"; exit 1; }
       - name: Build and package Linux amd64 and arm64
         run: |
           set -eu
-          cargo test --locked
+          RUSTFLAGS="-D warnings" cargo test --locked
           rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo build --locked --release --target x86_64-unknown-linux-musl
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo build --locked --release --target aarch64-unknown-linux-musl

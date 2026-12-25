@@ -170,7 +170,7 @@ fn main() {
             }
             "-h" | "--help" => {
                 println!("PVESail {} · 轻舟", VERSION);
-                println!("用法：pvesail [选项]，无参数进入管理菜单（可能修改 APT 源）");
+                println!("用法：pvesail [选项]，无参数进入交互管理菜单");
                 println!("  -v, --version       版本信息");
                 println!("  --diagnose-cpu      查看 CPU 状态");
                 println!("  --diagnose-overview 检查概要增强");

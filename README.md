@@ -59,7 +59,7 @@ sha256sum ./pvesail
 ./pvesail --diagnose-overview
 ```
 
-需要交互功能时，先按[安装指南](docs/wiki/Installation.md)检查旧版本、备份并安装到 `/usr/local/bin/pvesail`。**启动菜单就可能修复 APT 源中的 Deb822 字段并初始化状态目录**。仅查看状态时请使用上面的诊断命令。运行 `pvesail --help` 可查看常用命令。
+需要交互功能时，先按[安装指南](docs/wiki/Installation.md)检查旧版本、备份并安装到 `/usr/local/bin/pvesail`。启动菜单仅初始化状态目录，不会自动修改软件源；仅查看状态时也可直接使用上面的诊断命令。运行 `pvesail --help` 可查看常用命令。
 
 ## 能做什么
 

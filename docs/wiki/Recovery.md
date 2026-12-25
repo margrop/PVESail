@@ -23,7 +23,7 @@ systemctl --failed
 
 ## 恢复配置
 
-进入 **10 → 2**，先选 **1** 查看备份时间和用途。菜单会按类型查找最近备份，请核实它对应目标变更。菜单启动可能自动修复畸形 Deb822 文件，因此先在终端保存现场。
+进入 **10 → 2**，先选 **1** 查看备份时间和用途。菜单会按类型查找最近备份，请核实它对应目标变更。建议先在终端保存现场再执行恢复。
 
 | 子选项 | 恢复范围 | 恢复后检查 |
 | --- | --- | --- |
@@ -43,4 +43,4 @@ systemctl --failed
    - **保留的遗留项**：如 `99-pvesail-whole-gpu.conf`、`99-pvesail-i915-sriov.conf`、`99-pvesail-i915-vf-vfio.rules`、`99-pvesail-ipv6-slaac.conf`、`/usr/local/pvesail-previous-*` 等，需人工核对；
    - **阻塞项**：若托管单元被手工修改、存在 systemd drop-in（`*.d/*.conf`）或概要补丁存在未知定制/损坏，卸载会被拦截，需先人工核查文件归属。
 3. **执行卸载**：通过 SSH 或本地控制台执行 `pvesail --uninstall`（程序拒绝从 PVE Web Shell 执行），核对计划后输入 `UNINSTALL`。还原界面时会先比对 `dpkg-query` 官方 MD5，优先使用本地匹配备份，必要时通过 `apt-get download` 下载同版本原包解包校验后还原，并重启 `pveproxy` 与 `pvedaemon`。
-4. **保存临时恢复目录**：立即把输出的临时恢复目录 `pvesail-removed-*` 移到安全的持久存储。保存其中的 `manifest.txt`、`files/` 和可能存在的 `state/`，避免重启或临时目录清理导致丢失。最后检查管理页面与剩余服务。
+4. **核对持久恢复目录**：卸载归档保存在持久目录 `/var/backups/pvesail-removed-*`（`0700` 权限）。核对其中 `manifest.txt`、`files/` 和可能存在的 `state/`，按需复制到异地备份。最后检查管理页面与剩余服务。
