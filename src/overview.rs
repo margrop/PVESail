@@ -417,7 +417,7 @@ pub fn overview_patch_state_from_texts(nodes: &str, js: &str, index: &str) -> Ov
         || js.contains("PVESAIL_BEGIN_OVERVIEW")
         || index.contains("pvesail-v")
         || index.contains("pvesail-ui-v");
-    st.installed = any_marker;
+    st.installed = any_marker || overview_installed_in_events();
     for (name, status) in [("Nodes.pm", nodes_status), ("pvemanagerlib.js", js_status)] {
         if status == "当前版本" {
             continue;
@@ -791,8 +791,12 @@ const OVERVIEW_DEP_TABLE: &[(&str, &str)] = &[
 ];
 
 pub fn missing_overview_dependency_packages() -> Vec<String> {
+    let arch = crate::util::host_arch();
     let mut missing = Vec::new();
     for (cmd, pkg) in OVERVIEW_DEP_TABLE {
+        if *cmd == "turbostat" && arch != "amd64" {
+            continue;
+        }
         if look_path(cmd).is_none() && !missing.iter().any(|p| p == pkg) {
             missing.push((*pkg).to_string());
         }
@@ -1133,8 +1137,14 @@ pub fn restart_pve_web_services(services: &[&str]) -> Result<(), String> {
             );
             return Ok(());
         }
-        let script = format!("sleep 3; systemctl restart {} >/dev/null 2>&1 &", services.join(" "));
-        if run_live("nohup", &["sh", "-c", &script], &[]).is_ok() {
+        let mut nohup_args: Vec<&str> = vec![
+            "sh",
+            "-c",
+            "sleep 3; systemctl restart \"$@\" >/dev/null 2>&1 &",
+            "_",
+        ];
+        nohup_args.extend(services.iter().copied());
+        if run_live("nohup", &nohup_args, &[]).is_ok() {
             println!(
                 "检测到当前运行在 PVE Web Shell 中；已安排 3 秒后后台重启 {}。Web 页面可能会短暂断开，刷新或重新登录即可。",
                 services.join(" ")
@@ -1162,26 +1172,52 @@ pub fn restart_pve_web_services(services: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-pub fn running_under_pve_web_shell() -> bool {
-    let pid = std::process::id();
-    let cmdline = fs::read_to_string(format!("/proc/{}/cmdline", pid)).unwrap_or_default();
-    let replaced = cmdline.replace('\0', " ");
-    if replaced.contains("termproxy") || replaced.contains("pvedaemon") {
-        return true;
-    }
-    // Check parent command line.
-    if let Ok(stat) = fs::read_to_string(format!("/proc/{}/stat", pid)) {
-        if let Some(rp) = stat.rfind(')') {
-            let rest: Vec<&str> = stat[rp + 1..].split_whitespace().collect();
-            if rest.len() >= 2 {
-                let ppid = rest[1];
-                let parent_cmd = fs::read_to_string(format!("/proc/{}/cmdline", ppid)).unwrap_or_default();
-                let parent = parent_cmd.replace('\0', " ");
-                if parent.contains("termproxy") || parent.contains("pvedaemon") {
-                    return true;
-                }
+fn overview_installed_in_events() -> bool {
+    let text = fs::read_to_string("/var/lib/pvesail/events.log").unwrap_or_default();
+    let mut installed = false;
+    for line in text.lines() {
+        let parts: Vec<&str> = line.split('\t').collect();
+        if parts.len() >= 2 {
+            match parts[1] {
+                "overview-installed" => installed = true,
+                "overview-restored" => installed = false,
+                _ => {}
             }
         }
+    }
+    installed
+}
+
+fn current_pve_manager_version() -> String {
+    command_output("dpkg-query", &["-W", "-f=${Version}", "pve-manager"])
+        .trim()
+        .to_string()
+}
+
+pub fn running_under_pve_web_shell() -> bool {
+    let mut cur_pid: u32 = std::process::id();
+    for _ in 0..64 {
+        if cur_pid <= 1 {
+            break;
+        }
+        let cmdline = fs::read_to_string(format!("/proc/{}/cmdline", cur_pid)).unwrap_or_default();
+        let replaced = cmdline.replace('\0', " ");
+        if replaced.contains("termproxy") || replaced.contains("pvedaemon") {
+            return true;
+        }
+        let stat = match fs::read_to_string(format!("/proc/{}/stat", cur_pid)) {
+            Ok(s) => s,
+            Err(_) => break,
+        };
+        let next_pid = stat
+            .rfind(')')
+            .and_then(|rp| stat[rp + 1..].split_whitespace().nth(1))
+            .and_then(|ppid| ppid.parse::<u32>().ok())
+            .unwrap_or(0);
+        if next_pid == 0 || next_pid == cur_pid {
+            break;
+        }
+        cur_pid = next_pid;
     }
     false
 }
@@ -1325,6 +1361,14 @@ pub fn apply_overview_patch() -> Result<String, String> {
     let mut mdata = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
     mdata.push(b'\n');
     write_file_atomic(&backup_dir.join("snapshot.json").to_string_lossy(), &mdata, 0o644)?;
+    let pve_ver = current_pve_manager_version();
+    if !pve_ver.is_empty() && !pve_ver.contains("no packages found") {
+        let _ = write_file_atomic(
+            &backup_dir.join("pve-manager.version").to_string_lossy(),
+            format!("{}\n", pve_ver).as_bytes(),
+            0o644,
+        );
+    }
 
     let mut unit_state_text = String::new();
     for (unit, enabled, active) in &services.states {
@@ -1424,6 +1468,16 @@ pub fn restore_latest_overview(a: &mut App) -> Result<(), String> {
     let dir = dirs.pop().ok_or_else(|| {
         "没有找到不含 PVESail marker 的原版 overview 备份；可通过重新安装 pve-manager 恢复原版页面".to_string()
     })?;
+    let cur_ver = current_pve_manager_version();
+    if let Ok(saved_ver) = fs::read_to_string(Path::new(&dir).join("pve-manager.version")) {
+        let saved_ver = saved_ver.trim();
+        if !saved_ver.is_empty() && !cur_ver.is_empty() && saved_ver != cur_ver {
+            return Err(format!(
+                "备份 {} 对应的 pve-manager 版本为 {}，与当前版本 {} 不一致，拒绝跨版本覆盖；请执行 apt install --reinstall pve-manager 恢复原版页面",
+                dir, saved_ver, cur_ver
+            ));
+        }
+    }
     if !a.confirm(&format!("将恢复原版概要信息备份：{}。继续？", dir)) {
         return Ok(());
     }
@@ -1442,15 +1496,19 @@ pub fn restore_latest_overview(a: &mut App) -> Result<(), String> {
     if restored == 0 {
         return Err("备份不含可恢复的概要文件".to_string());
     }
-    // Original restoreLatestOverview disables package-power cache units before restoring stock UI.
-    for (unit, unit_file) in [
-        ("pvesail-package-power.timer", "/etc/systemd/system/pvesail-package-power.timer"),
-        ("pvesail-package-power.service", "/etc/systemd/system/pvesail-package-power.service"),
+    // Disable and remove all PVESail overview cache units and helper scripts.
+    for (unit, unit_file, header) in [
+        ("pvesail-package-power.timer", "/etc/systemd/system/pvesail-package-power.timer", "# Managed by PVESail: bounded package power cache\n"),
+        ("pvesail-package-power.service", "/etc/systemd/system/pvesail-package-power.service", "# Managed by PVESail: bounded package power cache\n"),
+        ("pvesail-overview-baseline-cache.timer", "/etc/systemd/system/pvesail-overview-baseline-cache.timer", "# Managed by PVESail:"),
+        ("pvesail-overview-baseline-cache.service", "/etc/systemd/system/pvesail-overview-baseline-cache.service", "# Managed by PVESail:"),
+        ("pvesail-disk-smart-cache.timer", "/etc/systemd/system/pvesail-disk-smart-cache.timer", "# Managed by PVESail:"),
+        ("pvesail-disk-smart-cache.service", "/etc/systemd/system/pvesail-disk-smart-cache.service", "# Managed by PVESail:"),
     ] {
         let _ = run_quiet("systemctl", &["disable", "--now", unit]);
         let _ = run_quiet("systemctl", &["stop", unit]);
         if let Ok(text) = fs::read_to_string(unit_file) {
-            if text.starts_with("# Managed by PVESail: bounded package power cache\n") {
+            if text.starts_with(header) {
                 let _ = fs::remove_file(unit_file);
             }
         }

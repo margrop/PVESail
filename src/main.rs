@@ -374,6 +374,19 @@ mod tests {
     }
 
     #[test]
+    fn run_with_timeout_handles_large_output_without_deadlock() {
+        // Generate > 128 KiB of stdout to exceed typical 64 KiB OS pipe buffers.
+        let (ok, out) = util::run_with_timeout(
+            "sh",
+            &["-c", "dd if=/dev/zero bs=1024 count=160 2>/dev/null | tr '\\0' 'A'"],
+            5000,
+        )
+        .unwrap();
+        assert!(ok);
+        assert_eq!(out.len(), 160 * 1024);
+    }
+
+    #[test]
     fn nut_target_accepts_fqdn_and_ipv6() {
         assert_eq!(
             nut::nut_target("ups@nas.local:3493").unwrap(),

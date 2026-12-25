@@ -530,13 +530,15 @@ pub fn now_stamp_with_nanos() -> String {
 }
 
 /// Run a command with a timeout (milliseconds), capturing combined output.
+/// Drains stdout/stderr concurrently on background threads so large outputs (>64 KiB)
+/// cannot deadlock the child process on a full OS pipe buffer.
 /// Returns Err("timeout") on timeout.
 pub fn run_with_timeout(
     name: &str,
     args: &[&str],
     timeout_ms: u64,
 ) -> Result<(bool, String), String> {
-    use std::process::Stdio;
+    use std::io::Read;
     let mut child = Command::new(name)
         .args(args)
         .stdin(Stdio::null())
@@ -544,12 +546,31 @@ pub fn run_with_timeout(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| e.to_string())?;
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    let stdout_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut s) = stdout_pipe {
+            let _ = s.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let stderr_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut s) = stderr_pipe {
+            let _ = s.read_to_end(&mut buf);
+        }
+        buf
+    });
     let start = std::time::Instant::now();
-    let mut out = Vec::new();
     let mut timed_out = false;
+    let mut exit_status = None;
     loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(st)) => {
+                exit_status = Some(st);
+                break;
+            }
             Ok(None) => {
                 if start.elapsed().as_millis() as u64 >= timeout_ms {
                     let _ = child.kill();
@@ -559,25 +580,25 @@ pub fn run_with_timeout(
                 }
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
-            Err(e) => return Err(e.to_string()),
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_handle.join();
+                let _ = stderr_handle.join();
+                return Err(e.to_string());
+            }
         }
     }
-    if let Some(mut stdout) = child.stdout.take() {
-        use std::io::Read;
-        let mut buf = Vec::new();
-        let _ = stdout.read_to_end(&mut buf);
-        out.extend_from_slice(&buf);
-    }
-    if let Some(mut stderr) = child.stderr.take() {
-        use std::io::Read;
-        let mut buf = Vec::new();
-        let _ = stderr.read_to_end(&mut buf);
-        out.extend_from_slice(&buf);
-    }
+    let mut out = stdout_handle.join().unwrap_or_default();
+    let err_out = stderr_handle.join().unwrap_or_default();
+    out.extend_from_slice(&err_out);
     if timed_out {
         return Err("timeout".to_string());
     }
-    let status = child.wait().map_err(|e| e.to_string())?;
+    let status = match exit_status {
+        Some(st) => st,
+        None => child.wait().map_err(|e| e.to_string())?,
+    };
     Ok((status.success(), String::from_utf8_lossy(&out).into_owned()))
 }
 
