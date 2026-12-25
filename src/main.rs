@@ -332,6 +332,27 @@ mod tests {
     }
 
     #[test]
+    fn storage_parsers_handle_real_pve_outputs() {
+        let storage_cfg = "dir: local\n\tpath /var/lib/vz\n\tcontent iso,vztmpl,backup\n\nlvmthin: local-lvm\n\tthinpool data\n\tvgname pve\n\tcontent rootdir,images\n";
+        assert_eq!(
+            storage::parse_local_lvm_info(storage_cfg),
+            ("pve".to_string(), "data".to_string())
+        );
+
+        let lvs_out = "  root,\n  swap,\n  data,\n  vm-100-disk-0,data\n  vm-101-disk-0,pve/data\n";
+        assert_eq!(
+            storage::parse_thin_pool_children(lvs_out, "pve", "data"),
+            vec!["vm-100-disk-0".to_string(), "vm-101-disk-0".to_string()]
+        );
+
+        let standalone = r#"[{"id":"node/pve","name":"pve","type":"node","local":1}]"#;
+        assert!(storage::parse_standalone_cluster_status(standalone).is_ok());
+
+        let clustered = r#"[{"type":"cluster","name":"homelab"},{"type":"node","name":"pve1"},{"type":"node","name":"pve2"}]"#;
+        assert!(storage::parse_standalone_cluster_status(clustered).is_err());
+    }
+
+    #[test]
     fn debian_ustc_sources_list_is_valid_and_keeps_gpg() {
         let text = apt::debian_ustc_sources_list("trixie").unwrap();
         assert!(!text.contains("[trusted=yes]"));
