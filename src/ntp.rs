@@ -92,20 +92,32 @@ pub fn apply_ntp_file(
             result = v();
         }
     }
+    let mut refreshed = false;
     if result.is_ok() {
-        if let Some(r) = refresh {
+        if let Some(r) = &refresh {
+            refreshed = true;
             result = r();
         }
     }
     if let Err(e) = result {
         let restore = crate::util::restore_file_snapshots(&snapshots);
-        if let Err(_re) = restore {
+        if let Err(re) = restore {
             return Err(format!(
-                "{}；回滚未完整成功，请勿重启，备份：{}",
-                e, backup
+                "{}；回滚未完整成功（{}），请勿重启，备份：{}",
+                e, re, backup
             ));
         }
-        return Err(format!("{}（备份 {}）", e, backup));
+        if refreshed {
+            if let Some(r) = &refresh {
+                if let Err(re) = r() {
+                    return Err(format!(
+                        "{}；配置已回滚但服务重启失败（{}），备份：{}",
+                        e, re, backup
+                    ));
+                }
+            }
+        }
+        return Err(format!("{}（配置已回滚，备份 {}）", e, backup));
     }
     Ok(backup)
 }
@@ -223,7 +235,15 @@ impl App {
         } else {
             tz.trim().to_string()
         };
-        run_live("timedatectl", &["set-timezone", &tz], &[])
+        if tz.starts_with('-')
+            || tz.contains("..")
+            || !tz
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-' | b'+'))
+        {
+            return Err(format!("时区格式无效：{}", tz));
+        }
+        run_live("timedatectl", &["set-timezone", "--", &tz], &[])
     }
 }
 

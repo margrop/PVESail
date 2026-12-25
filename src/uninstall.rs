@@ -12,14 +12,12 @@ use crate::util::{
 };
 
 const CPU_UNIT: &str = "# Managed by PVESail: CPU startup settings v1\n[Unit]\nDescription=Apply PVESail CPU governor and EPP\nAfter=systemd-modules-load.service systemd-sysctl.service\nConditionPathExists=/var/lib/pvesail/cpu-settings.json\n\n[Service]\nType=oneshot\nExecStart=/usr/local/bin/pvesail --apply-cpu-settings\nTimeoutStartSec=20\n\n[Install]\nWantedBy=multi-user.target\n";
-const POWER_SERVICE: &str = "# Managed by PVESail: bounded package power cache\n[Unit]\nDescription=PVESail CPU package power sampler\nPartOf=pvesail-package-power.timer\n\n[Service]\nType=exec\nRuntimeDirectory=pvesail-power\nRuntimeDirectoryMode=0755\nExecStartPre=/usr/local/bin/pvesail --cache-package-power\nExecStart=/usr/local/bin/pvesail --watch-package-power\nTimeoutStartSec=10\n";
+const LEGACY_POWER_SERVICE: &str = "# Managed by PVESail: bounded package power cache\n[Unit]\nDescription=PVESail CPU package power sampler\nPartOf=pvesail-package-power.timer\n\n[Service]\nType=exec\nRuntimeDirectory=pvesail-power\nRuntimeDirectoryMode=0755\nExecStartPre=/usr/local/bin/pvesail --cache-package-power\nExecStart=/usr/local/bin/pvesail --watch-package-power\nTimeoutStartSec=10\n";
 const POWER_SERVICE_RUNTIME: &str = "RuntimeDirectory=pvesail-power\nRuntimeDirectoryMode=0755\n";
-const POWER_SERVICE_ONESHOT: &str = "# Managed by PVESail: bounded package power cache\n[Unit]\nDescription=PVESail CPU package power sample\n\n[Service]\nType=oneshot\nExecStart=/usr/local/bin/pvesail --cache-package-power\nTimeoutStartSec=5\n";
-const POWER_TIMER: &str = "# Managed by PVESail: bounded package power cache\n[Unit]\nDescription=Refresh PVESail CPU power sample\n\n[Timer]\nOnBootSec=5s\nOnUnitInactiveSec=5s\nAccuracySec=1s\nUnit=pvesail-package-power.service\n\n[Install]\nWantedBy=timers.target\n";
-const BASELINE_SERVICE: &str = "[Unit]\nDescription=PVESail overview baseline max cache\n\n[Service]\nType=oneshot\nExecStart=/usr/local/lib/pvesail/overview-baseline-cache.sh\n";
-const BASELINE_TIMER: &str = "[Unit]\nDescription=Refresh PVESail overview baseline max cache\n\n[Timer]\nOnBootSec=20s\nOnUnitActiveSec=10min\nAccuracySec=30s\nUnit=pvesail-overview-baseline-cache.service\n\n[Install]\nWantedBy=timers.target\n";
-const DISK_SERVICE: &str = "[Unit]\nDescription=PVESail disk SMART cache\n\n[Service]\nType=oneshot\nExecStart=/usr/local/lib/pvesail/disk-smart-cache.sh\n";
-const DISK_TIMER: &str = "[Unit]\nDescription=Refresh PVESail disk SMART cache\n\n[Timer]\nOnBootSec=30s\nOnUnitActiveSec=5min\nAccuracySec=30s\nUnit=pvesail-disk-smart-cache.service\n\n[Install]\nWantedBy=timers.target\n";
+const LEGACY_BASELINE_SERVICE: &str = "[Unit]\nDescription=PVESail overview baseline max cache\n\n[Service]\nType=oneshot\nExecStart=/usr/local/lib/pvesail/overview-baseline-cache.sh\n";
+const LEGACY_BASELINE_TIMER: &str = "[Unit]\nDescription=Refresh PVESail overview baseline max cache\n\n[Timer]\nOnBootSec=20s\nOnUnitActiveSec=10min\nAccuracySec=30s\nUnit=pvesail-overview-baseline-cache.service\n\n[Install]\nWantedBy=timers.target\n";
+const LEGACY_DISK_SERVICE: &str = "[Unit]\nDescription=PVESail disk SMART cache\n\n[Service]\nType=oneshot\nExecStart=/usr/local/lib/pvesail/disk-smart-cache.sh\n";
+const LEGACY_DISK_TIMER: &str = "[Unit]\nDescription=Refresh PVESail disk SMART cache\n\n[Timer]\nOnBootSec=30s\nOnUnitActiveSec=5min\nAccuracySec=30s\nUnit=pvesail-disk-smart-cache.service\n\n[Install]\nWantedBy=timers.target\n";
 
 const UI_FILES: &[&str] = &[
     "/usr/share/perl5/PVE/API2/Nodes.pm",
@@ -29,8 +27,8 @@ const UI_FILES: &[&str] = &[
 ];
 
 fn managed_removal_files() -> Vec<(String, Vec<String>)> {
-    let power_service_no_runtime = POWER_SERVICE.replace(POWER_SERVICE_RUNTIME, "");
-    let power_timer_old = POWER_TIMER.replace("OnUnitInactiveSec=5s", "OnUnitInactiveSec=60s");
+    let power_service_no_runtime = LEGACY_POWER_SERVICE.replace(POWER_SERVICE_RUNTIME, "");
+    let power_timer_old = crate::power::POWER_TIMER.replace("OnUnitInactiveSec=5s", "OnUnitInactiveSec=60s");
     vec![
         (
             "/etc/systemd/system/pvesail-cpu-settings.service".to_string(),
@@ -39,30 +37,43 @@ fn managed_removal_files() -> Vec<(String, Vec<String>)> {
         (
             "/etc/systemd/system/pvesail-package-power.service".to_string(),
             vec![
-                POWER_SERVICE.to_string(),
-                POWER_SERVICE_ONESHOT.to_string(),
+                crate::power::POWER_SERVICE.to_string(),
+                LEGACY_POWER_SERVICE.to_string(),
+                crate::power::POWER_SERVICE_ONESHOT.to_string(),
                 power_service_no_runtime,
             ],
         ),
         (
             "/etc/systemd/system/pvesail-package-power.timer".to_string(),
-            vec![POWER_TIMER.to_string(), power_timer_old],
+            vec![crate::power::POWER_TIMER.to_string(), power_timer_old],
         ),
         (
             "/etc/systemd/system/pvesail-overview-baseline-cache.service".to_string(),
-            vec![BASELINE_SERVICE.to_string()],
+            vec![
+                crate::overview::BASELINE_SERVICE.to_string(),
+                LEGACY_BASELINE_SERVICE.to_string(),
+            ],
         ),
         (
             "/etc/systemd/system/pvesail-overview-baseline-cache.timer".to_string(),
-            vec![BASELINE_TIMER.to_string()],
+            vec![
+                crate::overview::BASELINE_TIMER.to_string(),
+                LEGACY_BASELINE_TIMER.to_string(),
+            ],
         ),
         (
             "/etc/systemd/system/pvesail-disk-smart-cache.service".to_string(),
-            vec![DISK_SERVICE.to_string()],
+            vec![
+                crate::overview::DISK_SERVICE.to_string(),
+                LEGACY_DISK_SERVICE.to_string(),
+            ],
         ),
         (
             "/etc/systemd/system/pvesail-disk-smart-cache.timer".to_string(),
-            vec![DISK_TIMER.to_string()],
+            vec![
+                crate::overview::DISK_TIMER.to_string(),
+                LEGACY_DISK_TIMER.to_string(),
+            ],
         ),
         (
             "/usr/local/lib/pvesail/overview-baseline-cache.sh".to_string(),
@@ -340,7 +351,7 @@ fn md5_file(path: &Path) -> String {
     out.split_whitespace().next().unwrap_or("").to_lowercase()
 }
 
-fn stock_ui(target_path: &str) -> Result<String, String> {
+fn stock_ui(target_path: &str) -> Result<Vec<u8>, String> {
     let pkg = if target_path.contains("proxmoxlib.js") {
         "proxmox-widget-toolkit"
     } else {
@@ -359,7 +370,7 @@ fn stock_ui(target_path: &str) -> Result<String, String> {
         for d in dirs {
             let candidate = d.join(&base);
             if candidate.is_file() && md5_file(&candidate) == expected {
-                return Ok(candidate.to_string_lossy().into_owned());
+                return fs::read(&candidate).map_err(|e| format!("还原校验失败：{}", e));
             }
         }
     }
@@ -367,52 +378,59 @@ fn stock_ui(target_path: &str) -> Result<String, String> {
     if version.is_empty() || version.contains("no packages found") {
         return Err(format!("无法确认 {} 已安装版本", pkg));
     }
-    let tmp = Path::new("/var/lib/pvesail/backups").join(format!(
-        "pvesail-stock-{}",
+    let tmp = std::env::temp_dir().join(format!(
+        "pvesail-stock-{}-{}",
+        std::process::id(),
         now_stamp_with_nanos()
     ));
     fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
-    let pkg_spec = format!("{}={}", pkg, version);
-    let ok = std::process::Command::new("timeout")
-        .current_dir(&tmp)
-        .args(["60", "apt-get", "download", &pkg_spec])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    if !ok {
-        let _ = fs::remove_dir_all(&tmp);
-        return Err(format!("下载原版 {} 失败，检查软件源和网络后重试：apt-get download 失败", pkg));
-    }
-    let mut debs: Vec<PathBuf> = fs::read_dir(&tmp)
-        .map_err(|e| e.to_string())?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().map(|x| x == "deb").unwrap_or(false))
-        .collect();
-    if debs.len() != 1 {
-        return Err(format!("未找到唯一的 {} 安装包", pkg));
-    }
-    let deb = debs.remove(0);
-    let orig = tmp.join("orig");
-    fs::create_dir_all(&orig).map_err(|e| e.to_string())?;
-    let out = run_combined(
-        "dpkg-deb",
-        &["-x", &deb.to_string_lossy(), &orig.to_string_lossy()],
-    )
-    .map_err(|e| format!("解包原版 {} 失败：{}", pkg, e.trim()))?;
-    let _ = out;
-    let rel = target_path.trim_start_matches('/');
-    let extracted = orig.join(rel);
-    if !extracted.is_file() {
-        return Err(format!("软件包清单中缺少 {}", target_path));
-    }
-    if md5_file(&extracted) != expected {
-        return Err(format!("原版文件与当前安装版本校验不一致：{}", target_path));
-    }
-    Ok(extracted.to_string_lossy().into_owned())
+    let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o700));
+    let res = (|| -> Result<Vec<u8>, String> {
+        let pkg_spec = format!("{}={}", pkg, version);
+        let ok = std::process::Command::new("timeout")
+            .current_dir(&tmp)
+            .args(["60", "apt-get", "download", &pkg_spec])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !ok {
+            return Err(format!(
+                "下载原版 {} 失败，检查软件源和网络后重试：apt-get download 失败",
+                pkg
+            ));
+        }
+        let mut debs: Vec<PathBuf> = fs::read_dir(&tmp)
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().map(|x| x == "deb").unwrap_or(false))
+            .collect();
+        if debs.len() != 1 {
+            return Err(format!("未找到唯一的 {} 安装包", pkg));
+        }
+        let deb = debs.remove(0);
+        let orig = tmp.join("orig");
+        fs::create_dir_all(&orig).map_err(|e| e.to_string())?;
+        let _ = run_combined(
+            "dpkg-deb",
+            &["-x", &deb.to_string_lossy(), &orig.to_string_lossy()],
+        )
+        .map_err(|e| format!("解包原版 {} 失败：{}", pkg, e.trim()))?;
+        let rel = target_path.trim_start_matches('/');
+        let extracted = orig.join(rel);
+        if !extracted.is_file() {
+            return Err(format!("软件包清单中缺少 {}", target_path));
+        }
+        if md5_file(&extracted) != expected {
+            return Err(format!("原版文件与当前安装版本校验不一致：{}", target_path));
+        }
+        fs::read(&extracted).map_err(|e| format!("还原校验失败：{}", e))
+    })();
+    let _ = fs::remove_dir_all(&tmp);
+    res
 }
 
 fn archive_rel_path(restore_dir: &Path, path: &str) -> PathBuf {
@@ -445,8 +463,7 @@ impl RemovalPlan {
         // Resolve stock UI files before any destructive change.
         let mut stock_ui_data: Vec<(String, Vec<u8>)> = Vec::new();
         for ui in &self.restore_ui {
-            let stock = stock_ui(ui)?;
-            let data = fs::read(&stock).map_err(|e| format!("还原校验失败：{}", e))?;
+            let data = stock_ui(ui)?;
             stock_ui_data.push((ui.clone(), data));
         }
         let stamp = now_stamp_with_nanos();
@@ -620,6 +637,10 @@ pub fn uninstall(a: &mut App, preview: bool) -> Result<(), String> {
         "/etc/udev/rules.d/99-pvesail-i915-vf-vfio.rules",
         "/etc/sysctl.d/99-pvesail-ipv6-slaac.conf",
         "/etc/modules-load.d/pvesail*.conf",
+        "/var/lib/vz/snippets/pvesail-amd-gpu-reset-*.sh",
+        "/var/log/pvesail-amd-gpu-reset-*.log",
+        "/etc/apt/sources.list.d/proxmox.sources",
+        "/etc/apt/sources.list.d/ceph.sources",
         "/usr/local/lib/pvesail/*",
         "/etc/systemd/system/pvesail*",
         "/usr/local/pvesail",
@@ -628,23 +649,29 @@ pub fn uninstall(a: &mut App, preview: bool) -> Result<(), String> {
     ];
     let mut leftovers: Vec<String> = Vec::new();
     for pat in leftover_patterns {
-        // Expand simple glob patterns with directory listing.
-        if pat.contains('*') {
-            let dir = Path::new(pat).parent().unwrap_or(Path::new("/"));
-            let prefix = Path::new(pat).file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let before_star = prefix.split('*').next().unwrap_or("");
-            if let Ok(rd) = fs::read_dir(dir) {
-                for e in rd.flatten() {
-                    let name = e.file_name().to_string_lossy().into_owned();
-                    if name.starts_with(before_star) {
-                        let full = e.path().to_string_lossy().into_owned();
-                        if !managed_keys.iter().any(|k| k == &full) {
-                            leftovers.push(full);
+        // Expand simple single-star glob patterns with both prefix and suffix checks.
+        if let Some((dir_part, name_pat)) = pat.rsplit_once('/') {
+            if name_pat.contains('*') {
+                let dir = if dir_part.is_empty() { Path::new("/") } else { Path::new(dir_part) };
+                let (before_star, after_star) = name_pat.split_once('*').unwrap_or((name_pat, ""));
+                if let Ok(rd) = fs::read_dir(dir) {
+                    for e in rd.flatten() {
+                        let name = e.file_name().to_string_lossy().into_owned();
+                        if name.starts_with(before_star)
+                            && name.ends_with(after_star)
+                            && name.len() >= before_star.len() + after_star.len()
+                        {
+                            let full = e.path().to_string_lossy().into_owned();
+                            if !managed_keys.iter().any(|k| k == &full) {
+                                leftovers.push(full);
+                            }
                         }
                     }
                 }
+                continue;
             }
-        } else if Path::new(pat).exists() && !managed_keys.iter().any(|k| k == pat) {
+        }
+        if Path::new(pat).exists() && !managed_keys.iter().any(|k| k == pat) {
             leftovers.push(pat.to_string());
         }
     }
@@ -652,6 +679,24 @@ pub fn uninstall(a: &mut App, preview: bool) -> Result<(), String> {
     leftovers.dedup();
     for p in &leftovers {
         text.push_str(&format!("  {} 保留，请核对\n", p));
+    }
+    if let Ok(pt_state) = crate::state::load_passthrough_state(crate::state::PASSTHROUGH_STATE_PATH) {
+        let mut active_pt = Vec::new();
+        if pt_state.whole_gpu.is_some() {
+            active_pt.push("Intel 整卡 VFIO 配置");
+        }
+        if pt_state.mode == "sriov" {
+            active_pt.push("Intel i915 SR-IOV 配置");
+        }
+        if !pt_state.synology.is_empty() {
+            active_pt.push("群晖托管 USB 引导段");
+        }
+        if !active_pt.is_empty() {
+            text.push_str(&format!(
+                "警告：检测到仍处于活跃状态的直通托管项（{}）。卸载将归档移走 /var/lib/pvesail，建议先在直通菜单中显式撤销后再卸载。\n",
+                active_pt.join("、")
+            ));
+        }
     }
     if !plan.restore_ui.is_empty() {
         text.push_str("将校验本地备份，必要时下载同版本原包。上述页面的其他定制仅保留在备份中。将重启 pvedaemon 和 pveproxy，管理连接可能短暂中断。\n");

@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::Path;
 
-use crate::util::{command_output, http_fetch, look_path, read_trim, run_with_timeout};
+use crate::util::{http_fetch, look_path, read_trim, run_with_timeout};
 
 pub fn diagnostic_output(timeout_ms: u64, name: &str, args: &[&str]) -> Result<String, String> {
     match run_with_timeout(name, args, timeout_ms) {
@@ -364,7 +364,9 @@ pub fn overview_readout() -> String {
     } else {
         out.push_str("来源为本地自动检测\n");
     }
-    let nodes = fs::read_to_string("/usr/share/perl5/PVE/API2/Nodes.pm").unwrap_or_default();
+    // Extract the UPS collector template from our embedded trusted patch rather than
+    // slicing arbitrary shell code out of /usr/share/perl5/PVE/API2/Nodes.pm.
+    let nodes = crate::assets::NODES_OVERVIEW_PATCH;
     let marker = "$res->{ups_info} = $pvesail_run_shell->(2, q@";
     let template = nodes
         .find(marker)
@@ -424,7 +426,11 @@ pub fn health_report() -> String {
         } else {
             format!("{} {}", name, args.join(" "))
         };
-        let out_text = command_output(name, args);
+        let out_text = match run_with_timeout(name, args, 8000) {
+            Ok((_, text)) => text,
+            Err(e) if e == "timeout" => "(命令执行超时 8s，已跳过)".to_string(),
+            Err(e) => format!("(执行失败: {})", e),
+        };
         out.push_str(&format!("\n$ {}\n{}\n", cmdline, out_text.trim()));
     }
     out
