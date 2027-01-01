@@ -2,7 +2,8 @@
 // at /PVESail/ under the account's existing Pages domain.
 const files = new Set(['/', '/index.html', '/logo.svg', '/sailing.svg', '/app.js',
   '/style.css', '/install.sh', '/offline-install.sh', '/pvesail-linux-amd64',
-  '/pvesail-linux-arm64', '/pvesail-offline.tar.gz', '/SHA256SUMS', '/revision.txt']);
+  '/pvesail-linux-arm64', '/pvesail-offline.tar.gz', '/SHA256SUMS', '/revision.txt',
+  '/latest.json']);
 async function serve(request) {
   const url = new URL(request.url);
   if (url.hostname !== 'pvesail.margrop.net' || !files.has(url.pathname))
