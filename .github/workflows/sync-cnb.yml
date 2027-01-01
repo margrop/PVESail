@@ -24,6 +24,8 @@ jobs:
             exit 1
           fi
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -46,6 +48,9 @@ jobs:
             echo "::error::未配置 CNB_TOKEN Secret，无法同步至 CNB"
             exit 1
           fi
+          auth_header=$(printf 'cnb:%s' "$CNB_TOKEN" | base64 | tr -d '\n')
+          git -c "http.https://cnb.cool/.extraheader=Authorization: Basic ${auth_header}" \
+            push "https://cnb.cool/${CNB_REPO}.git" HEAD:refs/heads/main "refs/tags/${{ inputs.tag }}:refs/tags/${{ inputs.tag }}"
           node scripts/cnb-release.mjs \
             --repo "$CNB_REPO" \
             --tag "${{ inputs.tag }}" \

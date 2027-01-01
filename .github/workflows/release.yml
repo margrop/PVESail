@@ -90,6 +90,11 @@ jobs:
             echo "::warning::未配置 CNB_TOKEN，跳过同步 CNB Release"
             exit 0
           fi
+          auth_header=$(printf 'cnb:%s' "$CNB_TOKEN" | base64 | tr -d '\n')
+          git -c "http.https://cnb.cool/.extraheader=Authorization: Basic ${auth_header}" \
+            push "https://cnb.cool/${CNB_REPO}.git" HEAD:refs/heads/main "refs/tags/${TAG}:refs/tags/${TAG}" || \
+            git -c "http.https://cnb.cool/.extraheader=Authorization: Basic ${auth_header}" \
+            push "https://cnb.cool/${CNB_REPO}.git" "refs/tags/${TAG}:refs/tags/${TAG}"
           node scripts/cnb-release.mjs \
             --repo "$CNB_REPO" \
             --tag "$TAG" \
