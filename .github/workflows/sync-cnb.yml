@@ -1,0 +1,54 @@
+name: Sync Release to CNB
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要同步到 CNB 的正式版标签，例如 v0.2.1'
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: pvesail-sync-cnb
+  cancel-in-progress: false
+jobs:
+  sync:
+    name: Sync GitHub Release to CNB
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate tag format
+        run: |
+          if [[ ! "${{ inputs.tag }}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::仅支持正式版标签（格式 vX.Y.Z），当前输入: ${{ inputs.tag }}"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Download GitHub Release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          mkdir -p assets
+          gh release download "${{ inputs.tag }}" --repo "$GITHUB_REPOSITORY" --dir assets --clobber
+          gh release view "${{ inputs.tag }}" --repo "$GITHUB_REPOSITORY" --json body --jq '.body' > release-body.md || true
+          ls -lh assets
+      - name: Sync to CNB Release
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          CNB_REPO: ${{ vars.CNB_REPO || 'margrop/PVESail' }}
+        run: |
+          set -eu
+          if [ -z "$CNB_TOKEN" ]; then
+            echo "::error::未配置 CNB_TOKEN Secret，无法同步至 CNB"
+            exit 1
+          fi
+          node scripts/cnb-release.mjs \
+            --repo "$CNB_REPO" \
+            --tag "${{ inputs.tag }}" \
+            --name "PVESail ${{ inputs.tag }}" \
+            --assets-dir assets \
+            --body-file release-body.md

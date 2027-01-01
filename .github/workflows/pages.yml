@@ -43,6 +43,7 @@ jobs:
           sha256sum pvesail-offline.tar.gz >> SHA256SUMS
           sha256sum -c SHA256SUMS
           echo "$GITHUB_SHA" > revision.txt
+          printf '{"version":"%s","tag":"%s","releaseUrl":"https://github.com/margrop/PVESail/releases/tag/%s"}\n' "${version#v}" "$version" "$version" > latest.json
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

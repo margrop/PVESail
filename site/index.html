@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>PVESail 轻舟 · Proxmox VE 9 中文管理工具</title>
 <meta name="description" content="用轻舟管理 Proxmox VE 9 节点。开源的 Rust 中文命令行工具，支持概要增强、节点诊断、CPU 调频与设备直通。提供在线安装、离线包和恢复手册。">
-<link rel="icon" href="logo.svg"><link rel="stylesheet" href="style.css"><script defer src="app.js"></script>
+<link rel="icon" href="logo.svg"><link rel="stylesheet" href="style.css?v=20270101-cnb1"><script defer src="app.js?v=20270101-cnb1"></script>
 </head>
 <body>
 <header><nav class="wrap">
@@ -24,8 +24,19 @@
 <section class="wrap install" id="install">
 <div class="row"><h2>安装轻舟</h2><div class="tabs"><button aria-pressed="true" data-kind="online">在线安装</button><button aria-pressed="false" data-kind="offline">离线安装</button></div></div>
 <p id="hint">在 PVE 9.x（amd64 或 arm64）节点上以 root 运行。已有程序会先备份，安装后输入 pvesail 打开菜单。</p>
+<div class="source-bar">
+<label class="source-picker" for="source">下载线路<select id="source" aria-describedby="source-status">
+<option value="auto">自动选择（中国大陆优先 CNB）</option>
+<option value="cnb">CNB 国内加速（推荐）</option>
+<option value="github">GitHub 原版</option>
+<option value="ghfast">ghfast.top</option>
+<option value="ghproxy">gh-proxy.net</option>
+<option value="llkk">gs.llkk.cc</option>
+</select></label>
+<span class="source-status" id="source-status" aria-live="polite">正在识别地区并检测下载线路…</span>
+</div>
 <div class="command"><span>$</span><code id="cmd">curl -qfsS https://pvesail.margrop.net/install.sh -o /root/pvesail-install.sh &amp;&amp; bash /root/pvesail-install.sh</code><button id="copy" aria-live="polite">复制命令</button></div>
-<div class="row sub"><div><a href="install.sh">查看脚本 ↗</a>　<a href="SHA256SUMS">SHA-256</a>　<a href="pvesail-offline.tar.gz" download>下载离线包 ↓</a></div>
+<div class="row sub"><div><a href="install.sh">查看脚本 ↗</a>　<a href="SHA256SUMS" data-asset="SHA256SUMS">SHA-256</a>　<a href="pvesail-offline.tar.gz" data-asset="pvesail-offline.tar.gz" download>下载离线包 ↓</a></div>
 <label><input type="checkbox" id="report" autocomplete="off"> 自愿上报本次安装结果</label></div>
 </section>
 <section class="wrap block" id="features"><small>01　/　功能</small><h2>从日常巡检到硬件配置</h2>

@@ -76,3 +76,23 @@ jobs:
           else
             gh release create "$TAG" "${assets[@]}" --title "PVESail $TAG" --generate-notes --verify-tag
           fi
+          gh release view "$TAG" --json body --jq '.body' > release-body.md || true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Sync to CNB Release
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          CNB_REPO: ${{ vars.CNB_REPO || 'margrop/PVESail' }}
+        run: |
+          set -eu
+          if [ -z "$CNB_TOKEN" ]; then
+            echo "::warning::未配置 CNB_TOKEN，跳过同步 CNB Release"
+            exit 0
+          fi
+          node scripts/cnb-release.mjs \
+            --repo "$CNB_REPO" \
+            --tag "$TAG" \
+            --name "PVESail $TAG" \
+            --assets-dir dist \
+            --body-file release-body.md
